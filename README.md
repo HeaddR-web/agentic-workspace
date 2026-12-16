@@ -1,0 +1,52 @@
+# Agentic Workspace
+
+KI-Agenten melden gern „fertig", bevor es stimmt. Das hier sind die Werkzeuge, mit denen ich sie daran hindere: kleine Prüfer, die messen statt zu glauben, und ein Skill, der Arbeit an mehrere Agenten verteilt und jedes Ergebnis nachprüft.
+
+Ausgewählte, bereinigte Stücke aus meiner täglichen Arbeitsumgebung für [Claude Code](https://claude.com/claude-code). Kundennamen, Pfade und Zugangsdaten sind raus, deshalb ist das Repo eine Auswahl und kein vollständiges System.
+
+## Was drin ist
+
+| Werkzeug | Problem | Was es tut |
+|---|---|---|
+| [beleg-check](werkzeuge/beleg-check) | „Alles erledigt" aus dem Gedächtnis eines Modells | Jeder Arbeitsschritt trägt einen Prüfbefehl. Das Skript führt alle aus und vergibt BELEGT, NICHT BELEGT oder NICHT GEMESSEN. |
+| [repo-schranke](werkzeuge/repo-schranke) | Agenten holen fremden Code, ohne ihn zu prüfen | Hook vor `git clone`, `pip install git+…`, `npx skills add`: scannt zuerst, hält bei ernsten Befunden an. `curl … \| sh` hält er immer an. |
+| [stand-check](werkzeuge/stand-check) | Der falsche Ordner geht an den Kunden | Jeder Ausgabeordner trägt einen von Hand gesetzten Status. Das Skript prüft, ob er zum Inhalt passt. |
+| [seo-gate](werkzeuge/seo-gate) | SEO-Urteile nach Gefühl | Misst eine gebaute Website offline gegen 13 Blocker-Regeln. |
+| [dirigent](skills/dirigent) | Eine Aufgabe, viele Agenten, kein Überblick | Skill: Plan mit Zuständigen, Modell und Beleg je Schritt, Start erst nach Freigabe. |
+
+## Drei Grundsätze
+
+1. **Ein Schritt ist fertig, wenn sein Beleg gesehen wurde.** „Der Agent meldet fertig" ist eine Behauptung.
+2. **Nicht gemessen ist kein Grün.** Bricht eine Prüfung ab, steht das da, statt still durchzugehen.
+3. **Der Mensch entscheidet an festen Stellen:** Richtung, Geld, alles nach außen.
+
+## Ausprobieren
+
+Python 3 und bash genügen, es gibt keine Abhängigkeiten. Nur die Repo-Schranke braucht für echte Scans zusätzlich einen Scanner (siehe dort).
+
+```bash
+bash pruefe_alles.sh
+```
+
+Das startet alle Tests. Beim Stand-Check gehören Sabotage-Läufe dazu: Das Skript wird absichtlich kaputt gemacht, und die Tests müssen es merken.
+
+```bash
+python3 werkzeuge/seo-gate/seo_check.py werkzeuge/seo-gate/beispiel
+python3 werkzeuge/beleg-check/beleg_check.py .planning/DIRIGENT-LAUF-beispiel.md
+```
+
+Der erste Befehl misst eine Beispielseite mit eingebauten Fehlern und endet deshalb rot. Der zweite prüft einen kleinen Beispiel-Lauf.
+
+## Wie es entstanden ist
+
+Ich bin Business Analyst und baue mit KI-Agenten: Problem, Regeln und Abnahmekriterien kommen von mir, den Code schreibt überwiegend Claude Code, ein zweites Modell liest gegen. Viele Kommentare im Code halten fest, welcher echte Fehler zu einer Regel geführt hat.
+
+## Grenzen
+
+- Die Werkzeuge schützen vor Versehen, nicht vor Angreifern. Wer einen Shell-Befehl absichtlich tarnt, kommt an einer Textprüfung vorbei.
+- Entwickelt und getestet auf macOS. Windows ist nicht vorgesehen.
+- Kommentare und Ausgaben sind deutsch.
+
+---
+
+Alle Rechte vorbehalten. Ansehen ausdrücklich erwünscht, für eine Nutzung bitte kurz melden.
