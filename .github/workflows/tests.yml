@@ -1,0 +1,10 @@
+name: Tests
+on: [push]
+permissions:
+  contents: read
+jobs:
+  tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: bash pruefe_alles.sh

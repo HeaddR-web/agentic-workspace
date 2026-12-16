@@ -1,8 +1,14 @@
 # Agentic Workspace
 
+[![Tests](https://github.com/HeaddR-web/agentic-workspace/actions/workflows/tests.yml/badge.svg)](https://github.com/HeaddR-web/agentic-workspace/actions/workflows/tests.yml)
+
 KI-Agenten melden gern „fertig", bevor es stimmt. Das hier sind die Werkzeuge, mit denen ich sie daran hindere: kleine Prüfer, die messen statt zu glauben, und ein Skill, der Arbeit an mehrere Agenten verteilt und jedes Ergebnis nachprüft.
 
 Ausgewählte, bereinigte Stücke aus meiner täglichen Arbeitsumgebung für [Claude Code](https://claude.com/claude-code). Kundennamen, Pfade und Zugangsdaten sind raus, deshalb ist das Repo eine Auswahl und kein vollständiges System.
+
+![Der Agent meldet drei Schritte als erledigt. Die Messung bestätigt nur einen, einer ist falsch und einer ließ sich nicht messen.](bilder/beleg-check.png)
+
+Ein nachgestellter Fall mit echter Ausgabe: drei Meldungen, aber nur eine stimmt. Zum Selberstarten liegt er [hier](.planning/DIRIGENT-LAUF-falsch-fertig.md).
 
 ## Was drin ist
 
@@ -28,14 +34,15 @@ Python 3 und bash genügen, es gibt keine Abhängigkeiten. Nur die Repo-Schranke
 bash pruefe_alles.sh
 ```
 
-Das startet alle Tests. Beim Stand-Check gehören Sabotage-Läufe dazu: Das Skript wird absichtlich kaputt gemacht, und die Tests müssen es merken.
+Das startet alle Tests, auf GitHub laufen sie bei jedem Push. Beim Stand-Check gehören Sabotage-Läufe dazu: Das Skript wird absichtlich kaputt gemacht, und die Tests müssen es merken.
 
 ```bash
 python3 werkzeuge/seo-gate/seo_check.py werkzeuge/seo-gate/beispiel
 python3 werkzeuge/beleg-check/beleg_check.py .planning/DIRIGENT-LAUF-beispiel.md
+python3 werkzeuge/beleg-check/beleg_check.py .planning/DIRIGENT-LAUF-falsch-fertig.md
 ```
 
-Der erste Befehl misst eine Beispielseite mit eingebauten Fehlern und endet deshalb rot. Der zweite prüft einen kleinen Beispiel-Lauf.
+Der erste Befehl misst eine Beispielseite mit eingebauten Fehlern und endet deshalb rot. Der zweite prüft einen kleinen Beispiel-Lauf, der dritte den Fall aus dem Bild und endet ebenfalls rot.
 
 ## Wie es entstanden ist
 

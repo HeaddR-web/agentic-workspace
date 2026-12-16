@@ -18,5 +18,6 @@ lauf "beleg-check: Selbsttest"             python3 werkzeuge/beleg-check/beleg_c
 lauf "stand-check: Fälle und Sabotage"     python3 werkzeuge/stand-check/test_stand_check.py --mutanten
 lauf "seo-gate: Regressionstests"          python3 werkzeuge/seo-gate/test_seo_check.py
 lauf "Beispiel-Lauf mit Belegen"           python3 werkzeuge/beleg-check/beleg_check.py .planning/DIRIGENT-LAUF-beispiel.md
+lauf "Falsche Fertig-Meldung erkannt"     bash -c 'python3 werkzeuge/beleg-check/beleg_check.py .planning/DIRIGENT-LAUF-falsch-fertig.md | grep -F "ROT (1 von 3 belegt)"'
 [ "$rot" = 0 ] && echo "Alle Tests bestanden." || echo "Mindestens ein Test ist rot."
 exit "$rot"
