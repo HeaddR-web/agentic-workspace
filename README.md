@@ -6,9 +6,9 @@ KI-Agenten melden gern „fertig", bevor es stimmt. Das hier sind die Werkzeuge,
 
 Ausgewählte, bereinigte Stücke aus meiner täglichen Arbeitsumgebung für [Claude Code](https://claude.com/claude-code). Kundennamen, Pfade und Zugangsdaten sind raus, deshalb ist das Repo eine Auswahl und kein vollständiges System.
 
-![Der Agent meldet drei Schritte als erledigt. Die Messung bestätigt nur einen, einer ist falsch und einer ließ sich nicht messen.](bilder/beleg-check.png)
+![Der Agent meldet drei Schritte als erledigt. Die Messung bestätigt nur einen, einer ist falsch und einer ließ sich nicht messen.](bilder/beleg-check.gif)
 
-Ein nachgestellter Fall mit echter Ausgabe: drei Meldungen, aber nur eine stimmt. Zum Selberstarten liegt er [hier](.planning/DIRIGENT-LAUF-falsch-fertig.md).
+Ein nachgestellter Fall, gemessen mit `beleg_check.py` aus diesem Repo: drei Meldungen, nur eine ist belegt. Die Rohausgabe zeigt der Lauf selbst. Zum Selberstarten liegt er [hier](.planning/DIRIGENT-LAUF-falsch-fertig.md).
 
 ## Was drin ist
 
