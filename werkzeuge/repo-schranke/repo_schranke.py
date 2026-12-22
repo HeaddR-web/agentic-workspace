@@ -53,14 +53,17 @@ Bewertet = tuple[Treffer, str | None]  # Treffer und Grund der Entschaerfung
 VORFILTER = re.compile(r"clone|skills|git\+|marketplace|submodule|curl|wget", re.I)
 _SHELL = r"(?:/\S*/)?(?:(?:ba|z|da|k|fi)?sh|python[23]?|node|perl|ruby)\b"
 _SUDO = r"(?:sudo\b(?:\s+-\S+(?:\s+[\w.-]+)?)*\s+)?(?:env\s+(?:\w+=\S*\s+)*)?"
+# Argumente bis zum Befehlsende. Der erste Zweig liest Zeichen fuer Zeichen, der zweite
+# ueberspringt Zitate, \-Umbrueche und 2>&1, sonst endet curl "https://x/?a=1&b=2" am &.
+_ARGS = r"""(?:[^;&\n]*|(?:"(?:[^"\\]|\\.)*"|'[^']*'|\\[\s\S]|>&|&>|[^;&\n"'\\])*)"""
 HART = [
-    (re.compile(r"\b(curl|wget)\b[^;&\n]*\|\s*" + _SUDO + _SHELL),
+    (re.compile(r"\b(curl|wget)\b" + _ARGS + r"\|&?\s*" + _SUDO + _SHELL),
      "Remote-Skript wird direkt in eine Shell gepiped (curl|sh)."),
     (re.compile(r"(?:(?:ba|z)?sh|source|\.)\s+<\(\s*(curl|wget)\b"),
      "Remote-Skript wird per <(curl ...) ausgefuehrt."),
     (re.compile(r"\beval\s+[\"']?\$\(\s*(curl|wget)\b"),
      "Remote-Skript wird per eval $(curl ...) ausgefuehrt."),
-    (re.compile(r"\b(curl|wget)\b[^;&\n]*\s(-o|-O|--output|--output-document)\b[^\n]*(&&|;|\|\|)\s*" + _SUDO +
+    (re.compile(r"\b(curl|wget)\b" + _ARGS + r"\s(-o|-O|--output|--output-document)\b[^\n]*(&&|;|\|\|)\s*" + _SUDO +
                 r"(?:" + _SHELL + r"|chmod\s+\+x|\./|/tmp/)"),
      "Datei wird geladen und im selben Befehl ausgefuehrt."),
 ]
@@ -78,9 +81,27 @@ def schwaerzen(text: str) -> str:
     return re.sub(r"(://)[^/@\s]+@", r"\1***@", text)
 
 
+_TRENNER = re.compile(r"""(?:"(?:[^"\\]|\\.)*"|'[^']*'|\\[\s\S]|>&|&>)|(&&|\|\||\|&|[;\n|&])""")
+
+
+def _zerlegt(befehl: str) -> list[str]:
+    """An Trennzeichen ausserhalb von Zitaten teilen, auch am einzelnen & (Hintergrund)."""
+    teile, start = [], 0
+    for m in _TRENNER.finditer(befehl):
+        if m.group(1):
+            teile.append(befehl[start:m.start()])
+            start = m.end()
+    return [*teile, befehl[start:]]
+
+
 def _segmente(befehl: str) -> Iterator[list[str]]:
-    """Befehl an ; && || | und Zeilenumbruch in einzelne Aufrufe zerlegen."""
-    for t in re.split(r"\s*(?:&&|\|\||;|\n|\|)\s*", befehl):
+    """Befehl in einzelne Aufrufe zerlegen.
+
+    Zweimal: mit Beachtung der Zitate und ohne. Ohne findet auch einen Aufruf, der
+    selbst im Zitat steht, etwa "$(cd /tmp && git clone ...)".
+    """
+    grob = re.split(r"\s*(?:&&|\|\||;|\n|\|)\s*", befehl)
+    for t in dict.fromkeys(s.strip() for s in _zerlegt(befehl) + grob):
         try:
             yield shlex.split(t)
         except ValueError:
@@ -167,7 +188,8 @@ def ziele_finden(befehl: str) -> tuple[list[Quelle], list[str]]:
         elif prog == "claude" and w[1:4] == ["plugin", "marketplace", "add"]:
             z = w[4] if len(w) > 4 else ""
             quellen.append(("https://github.com/" + z if GH_KURZ.match(z) else z, "Plugin-Marktplatz", None))
-    return quellen, hart
+    eindeutig = {(roh.strip("'\""), anlass, ref): (roh, anlass, ref) for roh, anlass, ref in reversed(quellen)}
+    return list(reversed(eindeutig.values())), hart
 
 
 def quelle_aufloesen(roh: str, ref: str | None, cwd: str | None) -> Ziel | None:
@@ -177,11 +199,11 @@ def quelle_aufloesen(roh: str, ref: str | None, cwd: str | None) -> Ziel | None:
         return None
     z = re.sub(r"^git\+", "", z).split("#", 1)[0]
     z = re.sub(r"^((?:https?|git)://)[^/@\s]+@", r"\1", z)  # Zugangsdaten raus
-    m = re.match(r"^(?:https?://|ssh://git@|git@)github\.com[/:]([^/]+)/([^/@\s#]+)(?:/tree/([^/\s]+))?(?:@([^/\s]+))?", z)
+    m = re.match(r"^(?:https?://|ssh://git@|git@)github\.com[/:]([^/]+)/([^/@\s#]+)(?:/tree/([^/\s]+))?(?:@(\S+))?", z)
     if m:
         return {"url": f"https://github.com/{m.group(1)}/{m.group(2).removesuffix('.git')}",
                 "ref": ref or m.group(3) or m.group(4)}
-    m = re.match(r"^((?:https?|ssh|git)://[^/]+/[^@\s]+?)(?:@([^/@\s]+))?$", z)
+    m = re.match(r"^((?:https?|ssh|git)://[^/]+/[^@\s]+?)(?:@([^@\s]+))?$", z)
     if m:
         return {"url": m.group(1), "ref": ref or m.group(2)}
     if re.match(r"^[\w.-]+@[\w.-]+:[^\s]+$", z):  # scp-Form git@host:pfad
@@ -214,10 +236,12 @@ def commit_ermitteln(url: str, ref: str | None) -> tuple[str | None, str | None]
         if r.returncode != 0 or not zeilen:
             return None, ("Quelle nicht erreichbar oder Zweig unbekannt (privat, Tippfehler, "
                           "falscher Zweig oder URL-Umschreibung).")
-        if ref:  # Tag bevorzugt als geschaelter Commit (^{})
-            for sha, name in zeilen:
-                if name.endswith(ref + "^{}"):
-                    return sha, None
+        if ref:  # ls-remote vergleicht nur das Ende: "demo" trifft auch refs/heads/feature/demo
+            namen = {name: sha for sha, name in zeilen}
+            for name in (f"refs/heads/{ref}", f"refs/tags/{ref}", ref):
+                if name in namen:
+                    return namen[name], None
+            return None, f"Zweig oder Tag {ref} gibt es in der Quelle nicht."
         return zeilen[0][0], None
     return None, grund
 

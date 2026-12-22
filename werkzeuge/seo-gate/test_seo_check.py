@@ -8,12 +8,16 @@ Jeder Test hier stammt aus einem echten Befund. Die Bloecke "Codex 31.07." sind
 die sieben Bugs aus dem Review vom 31.07.2026, sie duerfen nie zurueckkommen.
 """
 
+import contextlib
+import io
 import sys
 import tempfile
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).parent))
 
+import seo_check
 from seo_check import (
     Page,
     PageParser,
@@ -295,6 +299,36 @@ check("es ist die Keramikversiegelung", "Keramikversiegelung" in (fehl[0] if feh
 check("Lasergravur Metall hat eine Seite (Worte im H1, andere Reihenfolge)",
       any("Lasergravur" in m for m in fehl), False)
 check("Rubrik-Name des Katalogs ist keine Leistung", any("Rubrik" in m or "Innen" in m for m in fehl), False)
+
+print("\nMessfehler: eine abgebrochene Regel ist nie gruen")
+
+
+def programm(html, *optionen, kaputt=False):
+    """Startet das ganze Programm auf einer Seite, auf Wunsch mit abstuerzender Regel S1."""
+    regel = mock.Mock(side_effect=ValueError("kaputt")) if kaputt else seo_check.rule_s1_title
+    aus = io.StringIO()
+    with tempfile.TemporaryDirectory() as tmp:
+        Path(tmp, "index.html").write_text(html, encoding="utf-8")
+        with (mock.patch.object(seo_check, "rule_s1_title", regel),
+              mock.patch.object(sys, "argv", ["seo_check.py", tmp, *optionen]),
+              contextlib.redirect_stdout(aus), contextlib.redirect_stderr(aus)):
+            code = seo_check.main()
+    return code, aus.getvalue()
+
+
+OK_TITEL = "<title>Heizung und Sanitaer in Musterstadt | Beispielfirma</title><h1>Heizung</h1>"
+code, aus = programm(OK_TITEL, "--only", "S1")
+check("Kontrolle: ohne Absturz gruen, Exit 0", (code, "SEO-MESSUNG: GRUEN" in aus), (0, True))
+code, aus = programm(OK_TITEL, "--only", "S1", kaputt=True)
+check("Absturz ohne Blocker: Exit 2", code, 2)
+check("Absturz ohne Blocker: UNGEPRUEFT, nicht gruen",
+      ("SEO-MESSUNG: UNGEPRUEFT" in aus, "GRUEN" in aus, "Kein Blocker" in aus), (True, False, False))
+code, aus = programm(OK_TITEL, "--only", "S1", "--json", kaputt=True)
+check("Absturz steht auch im JSON", (code, '"status": "UNGEPRUEFT"' in aus), (2, True))
+code, aus = programm(OK_TITEL, "--only", "S1,S8", kaputt=True)
+check("Blocker schlaegt Messfehler", (code, "SEO-MESSUNG: ROT" in aus), (1, True))
+code, aus = programm(OK_TITEL, "--only", "S99")
+check("unbekannte Regel misst nichts und ist nicht gruen", (code, "GRUEN" in aus), (2, False))
 
 print("\nRobustheit: kaputtes HTML darf nie crashen")
 for bad in ["<h1>offen", "<a href=", "<p><div></p></div>", "", "<<<>>>",

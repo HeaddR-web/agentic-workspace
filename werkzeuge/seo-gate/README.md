@@ -20,6 +20,6 @@ python3 seo_check.py <ordner> --json
 python3 test_seo_check.py
 ```
 
-Exit 0 heißt kein Blocker, Exit 1 mindestens einer. Ordner, die nicht zur Seite gehören, stehen in einer `.seo-gate-ignore`. Ausgelassene Dateien nennt die Ausgabe.
+Exit 0 heißt kein Blocker, Exit 1 mindestens einer. Exit 2 heißt, dass nicht vollständig gemessen wurde, etwa weil eine Regel abgebrochen ist. Das gilt nie als grün. Ordner, die nicht zur Seite gehören, stehen in einer `.seo-gate-ignore`. Ausgelassene Dateien nennt die Ausgabe.
 
 **Grenze:** Das Gate ersetzt keine Inhalte und keine Arbeit außerhalb der Seite. Die Schwellen sind eigene Arbeitswerte, keine Vorgaben von Google.

@@ -15,7 +15,7 @@ GRUND: abgenommen, daraus wird gepackt
 | ARCHIV | eingefroren |
 | INTERN | nie auf einen Server |
 
-Das Skript misst dann nach. Der teuerste Fall, den es fängt: Ein Ordner steht auf GILT, trägt aber noch `noindex` oder `Disallow: /`. Live wäre die Seite für Google unsichtbar.
+Das Skript misst dann nach. Der teuerste Fall, den es fängt: Ein Ordner steht auf GILT, trägt aber noch `noindex` oder `Disallow: /`. Live wäre die Seite für Google unsichtbar. Eine Sperre nur für einzelne KI-Bots zählt nicht als Fehler.
 
 ```bash
 python3 stand_check.py <projektordner>
@@ -23,4 +23,4 @@ python3 stand_check.py <projektordner> --setzen dist GILT "abgenommen"
 python3 test_stand_check.py --mutanten
 ```
 
-`--mutanten` baut sechs absichtlich kaputte Fassungen des Skripts. Jede muss von mindestens einem Test erkannt werden, ein bloßer Absturz zählt nicht.
+`--mutanten` baut acht absichtlich kaputte Fassungen des Skripts. Jede muss von mindestens einem Test erkannt werden, ein bloßer Absturz zählt nicht.

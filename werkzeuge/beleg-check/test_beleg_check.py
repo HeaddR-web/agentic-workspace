@@ -22,6 +22,7 @@ from beleg_check import (
     Ergebnis,
     gesamt,
     lauf,
+    main,
     pruefe,
     pruefe_pfad,
     schreibe_stand,
@@ -235,6 +236,13 @@ class BelegCheckTest(unittest.TestCase):
         still(lauf, p10, self.wurzel, 5, True)
         self.soll("Fund 10: fremde Datei unveraendert", lies(opfer) == "WICHTIG")
         self.soll("Fund 10: Laufdatei kein Symlink", not os.path.islink(p10))
+
+    def test_unbekannte_option_wird_abgelehnt(self) -> None:
+        p = self.datei("option", "```belege\nB1 [= 1] echo 1\n```\n")
+        rc, aus = still(main, [p, "--wurzel", self.wurzel, "--schreibe"])
+        self.soll("vertippte Option endet mit Exit 2", rc == 2 and "Unbekannte Option: --schreibe" in aus)
+        rc, _ = still(main, [p, "--wurzel", self.wurzel, "--timeout", "5", "--schreiben"])
+        self.soll("bekannte Optionen laufen", rc == 0 and ANFANG in lies(p))
 
     def test_pfadschutz(self) -> None:
         klein = self.datei("klein", "")

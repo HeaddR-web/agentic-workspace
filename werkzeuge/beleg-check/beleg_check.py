@@ -321,6 +321,12 @@ def lauf(pfad: str, wurzel: str, zeitlimit: float, schreiben: bool) -> int:
 
 
 def main(argv: list[str]) -> int:
+    # Eine vertippte Option darf nicht still wegfallen: "--schreibe" haette sonst
+    # gemessen und nichts eingetragen.
+    unbekannt = [a for a in argv if a.startswith("--") and a not in ("--timeout", "--wurzel", "--schreiben")]
+    if unbekannt:
+        print(f"Unbekannte Option: {', '.join(unbekannt)}")
+        return 2
     args = [a for a in argv if not a.startswith("--")]
     zeitlimit = ZEITLIMIT_STANDARD
     if "--timeout" in argv:

@@ -2,7 +2,7 @@
 
 [![Tests](https://github.com/HeaddR-web/agentic-workspace/actions/workflows/tests.yml/badge.svg)](https://github.com/HeaddR-web/agentic-workspace/actions/workflows/tests.yml)
 
-> **In short:** AI agents like to report "done" before it is true. These are the small tools I use to stop that: a checker that runs one proof command per claimed step, a hook that scans third-party repos before an agent fetches them, a guard against shipping the wrong build folder, and an offline SEO check. Plain Python and bash, no runtime dependencies. Code comments and output are in German.
+> **In short:** AI agents like to report "done" before it is true. These are the small tools I use to stop that: a checker that runs one proof command per claimed step, a hook that scans third-party repos before an agent fetches them, a guard against shipping the wrong build folder, and an offline SEO check. Plain Python and bash, only the repo hook needs an external scanner. Code comments and output are in German.
 
 KI-Agenten melden gern „fertig“, bevor es stimmt. Das hier sind die Werkzeuge, mit denen ich sie daran hindere: kleine Prüfer, die messen statt zu glauben, und ein Skill, der Arbeit an mehrere Agenten verteilt und jedes Ergebnis nachprüft.
 
@@ -16,7 +16,7 @@ Ein nachgestellter Fall, gemessen mit `beleg_check.py` aus diesem Repo: drei Mel
 
 | Werkzeug | Problem | Was es tut |
 |---|---|---|
-| [beleg-check](werkzeuge/beleg-check) | „Alles erledigt“ aus dem Gedächtnis eines Modells | Jeder Arbeitsschritt trägt einen Prüfbefehl. Das Skript führt alle aus und vergibt BELEGT, NICHT BELEGT oder NICHT GEMESSEN. |
+| [beleg-check](werkzeuge/beleg-check) | „Alles erledigt“ aus dem Gedächtnis eines Modells | Jeder Arbeitsschritt trägt einen Prüfbefehl. Das Skript führt alle aus und vergibt BELEGT, NICHT BELEGT oder NICHT GEMESSEN. Fehlt zu einem Schritt der Beleg, merkt es das nicht. |
 | [repo-schranke](werkzeuge/repo-schranke) | Agenten holen fremden Code, ohne ihn zu prüfen | Hook vor `git clone`, `pip install git+…`, `npx skills add`: scannt zuerst, hält bei ernsten Befunden an. `curl … \| sh` hält er immer an. |
 | [stand-check](werkzeuge/stand-check) | Der falsche Ordner geht an den Kunden | Jeder Ausgabeordner trägt einen von Hand gesetzten Status. Das Skript prüft, ob er zum Inhalt passt. |
 | [seo-gate](werkzeuge/seo-gate) | SEO-Urteile nach Gefühl | Misst eine gebaute Website offline gegen 13 Blocker-Regeln, dazu eine Regel, die nur warnt. |

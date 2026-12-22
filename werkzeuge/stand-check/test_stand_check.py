@@ -83,6 +83,18 @@ FAELLE = [
      {'package.json': '{}', 'src/pages/index.astro': 'x',
       'dist/index.html': HTML, 'dist/_STAND.md': stand('GILT')},
      0, 'Genau ein Stand gilt', 'Projektordner selbst'),
+    ('J1 robots.txt sperrt nur einen KI-Bot',
+     {'index.html': HTML, 'robots.txt': 'User-agent: GPTBot\nDisallow: /\n\nUser-agent: *\nAllow: /\n',
+      '_STAND.md': stand('GILT')},
+     0, 'Genau ein Stand gilt', 'nicht sauber'),
+    ('J2 robots.txt sperrt nur Googlebot',
+     {'index.html': HTML, 'robots.txt': 'User-agent: Googlebot\nDisallow: /\n',
+      '_STAND.md': stand('GILT')},
+     1, 'robots.txt sperrt alles', 'BEFUND: sauber'),
+    ('J3 Sperre fuer gestapelte Bots gilt auch fuer alle',
+     {'index.html': HTML, 'robots.txt': 'User-agent: *\nUser-agent: GPTBot\nDisallow: / # noch Vorschau\n',
+      '_STAND.md': stand('GILT')},
+     1, 'robots.txt sperrt alles', 'BEFUND: sauber'),
 ]
 
 
@@ -128,6 +140,10 @@ MUTANTEN = [
      "    if gilt:\n        print('BEFUND: sauber. Genau", "    if True:\n        print('BEFUND: sauber. Genau"),
     ('Quellordner zaehlen zum Hauptordner',
      " or u.name in QUELLORDNER)]", " or False)]"),
+    ('Sperre fuer irgendeinen Bot gilt als Sperre fuer alle',
+     " if bot in ('*', 'googlebot'))", ")"),
+    ('Nur der letzte von mehreren gestapelten Bots zaehlt',
+     "[*bots, wert] if sammelt else [wert]", "[wert]"),
 ]
 
 

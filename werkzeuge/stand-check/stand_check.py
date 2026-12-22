@@ -132,6 +132,27 @@ def seite_gesperrt(html: str) -> bool:
     return False
 
 
+def robots_sperrt_alles(text: str) -> bool:
+    """Gilt "Disallow: /" fuer alle oder fuer Googlebot?
+
+    Eine Sperre nur fuer einzelne KI-Bots ist eine Entscheidung und macht die Seite
+    bei Google nicht unsichtbar. Regeln ohne User-agent davor zaehlen vorsichtshalber fuer alle.
+    """
+    gruppen: dict[str, set[tuple[str, str]]] = {}
+    bots, sammelt = ['*'], False
+    for zeile in text.lstrip('\ufeff').splitlines():
+        feld, _, wert = (t.strip().lower() for t in zeile.split('#', 1)[0].partition(':'))
+        if feld == 'user-agent':
+            bots = [*bots, wert] if sammelt else [wert]
+            sammelt = True
+        elif feld in ('allow', 'disallow'):
+            sammelt = False
+            for bot in bots:
+                gruppen.setdefault(bot, set()).add((feld, wert.rstrip('*') if wert != '*' else '/'))
+    return any(('disallow', '/') in regeln and ('allow', '/') not in regeln
+               for bot, regeln in gruppen.items() if bot in ('*', 'googlebot'))
+
+
 def dateien(ordner: Path, ausser: Iterable[Path] = ()) -> Iterator[Path]:
     """Alle Dateien unter ordner. Uebersprungene und ausgenommene Ordner werden
     gar nicht erst betreten (node_modules kostet sonst Sekunden)."""
@@ -179,7 +200,7 @@ def messen(ordner: Path, ausser: Iterable[Path] = ()) -> Messung:
         elif p.suffix == '.php':
             formular.append(str(rel))
         elif p.name == 'robots.txt':
-            if re.search(r'^\s*Disallow:\s*/\s*$', p.read_text(errors='replace'), re.M):
+            if robots_sperrt_alles(p.read_text(encoding='utf-8', errors='replace')):
                 global_gesperrt.append('robots.txt sperrt alles')
         elif p.name == '.htaccess':
             inhalt = p.read_text(errors='replace')

@@ -473,6 +473,7 @@ class Report:
     def __init__(self) -> None:
         self.findings: list[Finding] = []
         self.unchecked: dict[str, str] = {}
+        self.messfehler: set[str] = set()
 
     def block(self, rule: str, where: str, msg: str) -> None:
         self.findings.append(Finding(rule, "blocker", where, msg))
@@ -483,12 +484,27 @@ class Report:
     def skip(self, rule: str, reason: str) -> None:
         self.unchecked[rule] = reason
 
+    def absturz(self, rule: str, exc: Exception) -> None:
+        """Die Regel ist abgebrochen. Anders als bei skip() ist das nie ein gruenes Ergebnis."""
+        self.skip(rule, f"Messfehler: {type(exc).__name__}: {exc}")
+        self.messfehler.add(rule)
+
     def by_rule(self, rule: str) -> list[Finding]:
         return [f for f in self.findings if f.rule == rule]
 
     @property
     def has_blocker(self) -> bool:
         return any(f.level == "blocker" for f in self.findings)
+
+    @property
+    def status(self) -> str:
+        if self.has_blocker:
+            return "ROT"
+        return "UNGEPRUEFT" if self.messfehler else "GRUEN"
+
+    @property
+    def exit_code(self) -> int:
+        return {"GRUEN": 0, "ROT": 1, "UNGEPRUEFT": 2}[self.status]
 
 
 # ---------------------------------------------------------------- Discovery
@@ -1381,8 +1397,7 @@ def guess_project_kind(pages: list[Page]) -> str:
 def render_text(project: Path, root: Path, mode: str | None, pages: list[Page], rep: Report,
                 ausgeschlossen: Sequence[Ausschluss] = (), konkurrenten: Sequence[str] = ()) -> str:
     out = []
-    status = "ROT" if rep.has_blocker else "GRUEN"
-    out.append(f"SEO-MESSUNG: {status}")
+    out.append(f"SEO-MESSUNG: {rep.status}")
     out.append("")
     out.append(f"Projekt   {project.name}")
     out.append(f"Gemessen  {root} ({mode}, {len(pages)} HTML-Seiten)")
@@ -1441,7 +1456,9 @@ def render_text(project: Path, root: Path, mode: str | None, pages: list[Page], 
     out.append("")
     out.append(f"Ergebnis: {len(blockers)} Blocker, {len(warns)} Warnungen, "
                f"{len(rep.unchecked)} ungeprueft.")
-    if not blockers:
+    if rep.messfehler:
+        out.append(f"Messung unvollstaendig, abgebrochen: {', '.join(sorted(rep.messfehler))}.")
+    elif not blockers:
         out.append("Kein Blocker. Off-page (GBP, Bewertungen, Verzeichnisse) bleibt Handarbeit, "
                    "das misst kein Skript.")
     return "\n".join(out)
@@ -1483,6 +1500,9 @@ def main() -> int:
     rep = Report()
 
     only = {r.strip().upper() for r in args.only.split(",")} if args.only else None
+    if only and only - RULE_TITLES.keys():
+        print(f"Fehler: unbekannte Regel {', '.join(sorted(only - RULE_TITLES.keys()))}", file=sys.stderr)
+        return 2
 
     def run(rule: str, fn: Callable[..., None], *fargs: Any) -> None:
         if only and rule not in only:
@@ -1491,7 +1511,7 @@ def main() -> int:
         try:
             fn(*fargs)
         except Exception as exc:  # noqa: BLE001  (eine Regel darf nie alle killen, sie gilt dann als ungeprueft)
-            rep.skip(rule, f"Messfehler: {type(exc).__name__}: {exc}")
+            rep.absturz(rule, exc)
 
     run("S1", rule_s1_title, pages, rep)
     run("S2", rule_s2_description, pages, rep)
@@ -1510,7 +1530,7 @@ def main() -> int:
 
     if args.json:
         print(json.dumps({
-            "status": "ROT" if rep.has_blocker else "GRUEN",
+            "status": rep.status,
             "projekt": project.name,
             "gemessen": str(root),
             "modus": mode,
@@ -1524,7 +1544,7 @@ def main() -> int:
     else:
         print(render_text(project, root, mode, pages, rep, ausgeschlossen, konkurrenten))
 
-    return 1 if rep.has_blocker else 0
+    return rep.exit_code
 
 
 if __name__ == "__main__":
