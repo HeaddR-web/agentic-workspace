@@ -23,10 +23,18 @@ import os
 import re
 import sys
 from collections import defaultdict
+from collections.abc import Callable, Iterable, Iterator, Sequence
 from html.parser import HTMLParser
 from pathlib import Path
+from typing import Any
 from urllib.parse import urlparse
 from xml.etree import ElementTree
+
+# Ein Schema-Knoten ist fremdes JSON: Schluessel sind Text, die Werte koennen alles sein.
+Knoten = dict[str, Any]
+Regelzeile = tuple[str, str]                          # ("allow" | "disallow", Pfad)
+RobotsGruppe = tuple[list[str], list[Regelzeile]]     # (User-Agents, Regeln)
+Ausschluss = tuple[str, str]                          # (Datei, Muster)
 
 # ---------------------------------------------------------------- Konstanten
 
@@ -92,7 +100,7 @@ RULE_TITLES = {
     "S11": "Fremde Font-/Script-Hosts",
     "S12": "Interne Verlinkung",
     "S13": "Platzhalter statt Inhalt",
-    "S14": "Ort im Title + Leistungsseiten",
+    "S14": "Ort und Leistungsseiten",
 }
 
 # S13: Attribute, in denen der echte Wert steckt, waehrend im Text nur ein
@@ -116,59 +124,59 @@ class PageParser(HTMLParser):
     # Seitenrahmen: zaehlt fuer NAP (S6), aber nicht als Seiteninhalt (S9/S10)
     CHROME = {"nav", "header", "footer", "aside"}
 
-    def __init__(self):
+    def __init__(self) -> None:
         super().__init__(convert_charrefs=True)
-        self.title = None
-        self.metas = {}
-        self.links = []            # <link rel=... href=...>
-        self.headings = []         # (level, text)
-        self.images = []           # dict mit src/alt/width/height/loading
-        self.anchors = []          # (href, text)
-        self.jsonld_raw = []
-        self.text_parts = []
-        self.content_parts = []
-        self.first_block_after_h1 = None
+        self.title: str | None = None
+        self.metas: dict[str, str] = {}
+        self.links: list[dict[str, str]] = []            # <link rel=... href=...>
+        self.headings: list[tuple[int, str]] = []         # (level, text)
+        self.images: list[dict[str, str | None]] = []           # dict mit src/alt/width/height/loading
+        self.anchors: list[tuple[str, str]] = []          # (href, text)
+        self.jsonld_raw: list[str] = []
+        self.text_parts: list[str] = []
+        self.content_parts: list[str] = []
+        self.first_block_after_h1: str | None = None
         self.has_canvas = False
         self.has_svg = False
-        self.faq_answers = []      # Wortzahlen von Antworten nach Frage-Headings
-        self.value_slots = []      # S13: Elemente, deren Wert nur im Attribut steht
+        self.faq_answers: list[int] = []      # Wortzahlen von Antworten nach Frage-Headings
+        self.value_slots: list[dict[str, Any]] = []      # S13: Elemente, deren Wert nur im Attribut steht
 
         # pro Tag-Name zaehlen, damit ein verirrtes </style> nicht die
         # von <script> geoeffnete Tiefe schliesst (Codex-Review 31.07.)
-        self._silent_tags = defaultdict(int)
-        self._chrome_tags = defaultdict(int)
+        self._silent_tags: defaultdict[str, int] = defaultdict(int)
+        self._chrome_tags: defaultdict[str, int] = defaultdict(int)
         self._in_title = False
         self._in_jsonld = False
-        self._jsonld_buf = []
-        self._heading_stack = []   # aktives Heading-Level
-        self._heading_buf = []
+        self._jsonld_buf: list[str] = []
+        self._heading_stack: list[int] = []   # aktives Heading-Level
+        self._heading_buf: list[str] = []
         self._collect_after_h1 = False
-        self._after_h1_buf = []
+        self._after_h1_buf: list[str] = []
         self._in_p = False
-        self._p_buf = []
+        self._p_buf: list[str] = []
         self._in_summary = False
-        self._summary_buf = []
+        self._summary_buf: list[str] = []
         self._last_heading_was_question = False
-        self._anchor_stack = []    # verschachtelte <a> duerfen sich nicht ueberschreiben
-        self._value_slot = None    # aktuell offenes Element mit Wert-Attribut (S13)
+        self._anchor_stack: list[tuple[str, list[str]]] = []    # verschachtelte <a> duerfen sich nicht ueberschreiben
+        self._value_slot: dict[str, Any] | None = None    # aktuell offenes Element mit Wert-Attribut (S13)
 
     @property
-    def _silent_depth(self):
+    def _silent_depth(self) -> int:
         return sum(self._silent_tags.values())
 
     @property
-    def _chrome_depth(self):
+    def _chrome_depth(self) -> int:
         return sum(self._chrome_tags.values())
 
     # -- Hilfen ---------------------------------------------------------
 
     @staticmethod
-    def _attrs(attrs):
+    def _attrs(attrs: list[tuple[str, str | None]]) -> dict[str, str]:
         return {k.lower(): (v if v is not None else "") for k, v in attrs}
 
     # -- Tags -----------------------------------------------------------
 
-    def handle_starttag(self, tag, attrs):
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
         tag = tag.lower()
         a = self._attrs(attrs)
 
@@ -204,7 +212,7 @@ class PageParser(HTMLParser):
             return
 
         if tag == "meta":
-            key = a.get("name") or a.get("property") or a.get("http-equiv")
+            key = a.get("name") or a.get("property") or a.get("http-equiv") or ""
             if key:
                 self.metas[key.lower()] = a.get("content", "")
             return
@@ -231,7 +239,7 @@ class PageParser(HTMLParser):
             return
 
         if tag == "a":
-            self._anchor_stack.append([a.get("href", ""), []])
+            self._anchor_stack.append((a.get("href", ""), []))
             return
 
         # summary wird wie eine Frage-Ueberschrift behandelt. Ergaenzt 03.08.2026:
@@ -251,7 +259,7 @@ class PageParser(HTMLParser):
             self._p_buf = []
             return
 
-    def handle_endtag(self, tag):
+    def handle_endtag(self, tag: str) -> None:
         tag = tag.lower()
 
         if self._value_slot is not None and tag == self._value_slot["tag"]:
@@ -317,7 +325,7 @@ class PageParser(HTMLParser):
             self._p_buf = []
             return
 
-    def handle_data(self, data):
+    def handle_data(self, data: str) -> None:
         if self._in_jsonld:
             self._jsonld_buf.append(data)
             return
@@ -345,12 +353,12 @@ class PageParser(HTMLParser):
     # -- Ergebnis -------------------------------------------------------
 
     @property
-    def visible_text(self):
+    def visible_text(self) -> str:
         """Alles Sichtbare inklusive Navigation und Footer (fuer NAP-Abgleich)."""
         return " ".join(" ".join(self.text_parts).split())
 
     @property
-    def content_text(self):
+    def content_text(self) -> str:
         """Nur der Seiteninhalt ohne nav/header/footer/aside (fuer Textmenge und Fakten)."""
         return " ".join(" ".join(self.content_parts).split())
 
@@ -358,12 +366,12 @@ class PageParser(HTMLParser):
 # ---------------------------------------------------------------- Seiten-Modell
 
 class Page:
-    def __init__(self, path: Path, root: Path):
+    def __init__(self, path: Path, root: Path) -> None:
         self.path = path
         self.rel = path.relative_to(root).as_posix()
         self.url_path = self._to_url(self.rel)
         self.slug = self.url_path.strip("/").lower()
-        self.error = None
+        self.error: str | None = None
         try:
             html = path.read_text(encoding="utf-8", errors="replace")
         except OSError as exc:
@@ -374,7 +382,7 @@ class Page:
         try:
             self.parser.feed(html)
             self.parser.close()
-        except Exception as exc:                      # kaputtes HTML nie fatal
+        except Exception as exc:  # noqa: BLE001  (kaputtes HTML ist nie fatal, der Fehler steht am Befund)
             self.error = f"Parser-Fehler: {exc}"
 
         self.title = (self.parser.title or "").strip()
@@ -394,8 +402,8 @@ class Page:
             return "/" + rel[: -len("index.html")]
         return "/" + rel
 
-    def _parse_jsonld(self):
-        out = []
+    def _parse_jsonld(self) -> list[Knoten]:
+        out: list[Knoten] = []
         for raw in self.parser.jsonld_raw:
             raw = raw.strip()
             if not raw:
@@ -410,8 +418,9 @@ class Page:
         return out
 
     @staticmethod
-    def _flatten(data):
-        stack, seen = [data], []
+    def _flatten(data: Any) -> list[Knoten]:
+        stack: list[Any] = [data]
+        seen: list[Knoten] = []
         while stack:
             cur = stack.pop()
             if isinstance(cur, list):
@@ -423,11 +432,11 @@ class Page:
         return seen
 
     @property
-    def is_noindex(self):
+    def is_noindex(self) -> bool:
         return "noindex" in self.robots_meta
 
     @property
-    def kind(self):
+    def kind(self) -> str:
         s = self.slug
         base = s.rstrip("/").split("/")[-1] if s else ""
         if any(k in s for k in UTILITY_SLUGS):
@@ -439,7 +448,7 @@ class Page:
         return "content"
 
     @property
-    def canonical(self):
+    def canonical(self) -> str | None:
         for link in self.parser.links:
             if link.get("rel", "").lower() == "canonical":
                 return link.get("href", "").strip()
@@ -449,43 +458,42 @@ class Page:
 # ---------------------------------------------------------------- Befund
 
 class Finding:
-    def __init__(self, rule, level, where, message):
+    def __init__(self, rule: str, level: str, where: str, message: str) -> None:
         self.rule = rule
         self.level = level          # "blocker" | "warn"
         self.where = where
         self.message = message
 
-    def as_dict(self):
+    def as_dict(self) -> dict[str, str]:
         return {"regel": self.rule, "stufe": self.level,
                 "fundstelle": self.where, "befund": self.message}
 
 
 class Report:
-    def __init__(self):
-        self.findings = []
-        self.unchecked = {}
-        self.stats = {}
+    def __init__(self) -> None:
+        self.findings: list[Finding] = []
+        self.unchecked: dict[str, str] = {}
 
-    def block(self, rule, where, msg):
+    def block(self, rule: str, where: str, msg: str) -> None:
         self.findings.append(Finding(rule, "blocker", where, msg))
 
-    def warn(self, rule, where, msg):
+    def warn(self, rule: str, where: str, msg: str) -> None:
         self.findings.append(Finding(rule, "warn", where, msg))
 
-    def skip(self, rule, reason):
+    def skip(self, rule: str, reason: str) -> None:
         self.unchecked[rule] = reason
 
-    def by_rule(self, rule):
+    def by_rule(self, rule: str) -> list[Finding]:
         return [f for f in self.findings if f.rule == rule]
 
     @property
-    def has_blocker(self):
+    def has_blocker(self) -> bool:
         return any(f.level == "blocker" for f in self.findings)
 
 
 # ---------------------------------------------------------------- Discovery
 
-def find_root(project: Path, muster=()):
+def find_root(project: Path, muster: Sequence[str] = ()) -> tuple[Path | None, str | None, list[str]]:
     """Der Auslieferordner gewinnt, sonst der Projektordner selbst.
 
     Kandidaten in fester Reihenfolge: dist/ und build/ (Astro/Vite-Builds),
@@ -518,7 +526,7 @@ def find_root(project: Path, muster=()):
     return None, None, []
 
 
-def load_ignore(project: Path):
+def load_ignore(project: Path) -> list[str]:
     """Projekteigene Ausschlussliste aus .seo-gate-ignore im Projektordner.
 
     Warum eine Datei statt fester Namen im Skript: die Ordner, die eine Messung
@@ -543,7 +551,7 @@ def load_ignore(project: Path):
     return muster
 
 
-def _ignored(rel: str, muster):
+def _ignored(rel: str, muster: Sequence[str]) -> str | None:
     parts = rel.split("/")
     for pat in muster:
         if "*" in pat or "?" in pat:
@@ -554,11 +562,13 @@ def _ignored(rel: str, muster):
     return None
 
 
-def _iter_html(root: Path, muster=(), ausgeschlossen=None):
+def _iter_html(root: Path, muster: Sequence[str] = (),
+               ausgeschlossen: list[Ausschluss] | None = None) -> Iterator[Path]:
     return _iter_files(root, "*.html", muster, ausgeschlossen)
 
 
-def _iter_files(root: Path, glob: str, muster=(), ausgeschlossen=None):
+def _iter_files(root: Path, glob: str, muster: Sequence[str] = (),
+                ausgeschlossen: list[Ausschluss] | None = None) -> Iterator[Path]:
     # Eine Filterkette fuer HTML und CSS. Bis 08.10.2026 hatte der CSS-Scan
     # in S11 eine eigene, die nur SKIP_DIRS kannte: so meldete er
     # _prozess/.../google.css als Blocker, obwohl _prozess in der
@@ -599,13 +609,14 @@ def _iter_files(root: Path, glob: str, muster=(), ausgeschlossen=None):
         yield path
 
 
-def load_pages(root: Path, muster=(), ausgeschlossen=None):
+def load_pages(root: Path, muster: Sequence[str] = (),
+               ausgeschlossen: list[Ausschluss] | None = None) -> list[Page]:
     return [Page(p, root) for p in _iter_html(root, muster, ausgeschlossen)]
 
 
 # ---------------------------------------------------------------- Regeln
 
-def rule_s1_title(pages, rep):
+def rule_s1_title(pages: list[Page], rep: Report) -> None:
     seen = defaultdict(list)
     for p in pages:
         if p.kind == "utility":
@@ -630,7 +641,7 @@ def rule_s1_title(pages, rep):
             rep.block("S1", ", ".join(urls), f"identischer Title auf {len(urls)} Seiten: \"{title}\"")
 
 
-def rule_s2_description(pages, rep):
+def rule_s2_description(pages: list[Page], rep: Report) -> None:
     seen = defaultdict(list)
     for p in pages:
         # noindex-Seiten tauchen in keinem Suchergebnis auf, dort gibt es
@@ -646,12 +657,12 @@ def rule_s2_description(pages, rep):
             rep.block("S2", p.url_path, f"Description {n} Zeichen (Soll 120 bis 160)")
         elif n < 120 or n > 160:
             rep.warn("S2", p.url_path, f"Description {n} Zeichen (Soll 120 bis 160)")
-    for desc, urls in seen.items():
+    for _desc, urls in seen.items():
         if len(urls) > 1:
             rep.block("S2", ", ".join(urls), f"identische Description auf {len(urls)} Seiten")
 
 
-def rule_s3_headings(pages, rep):
+def rule_s3_headings(pages: list[Page], rep: Report) -> None:
     for p in pages:
         if p.kind == "utility":
             continue
@@ -673,7 +684,15 @@ def rule_s3_headings(pages, rep):
             prev = lvl
 
 
-def rule_s4_canonical(pages, rep, url_index):
+def _als_ordner(pfad: str) -> str:
+    """/kontakt und /kontakt/ sind dieselbe Seite, /datei.html bleibt eine Datei."""
+    pfad = pfad or "/"
+    if not pfad.endswith("/") and "." not in pfad.rsplit("/", 1)[-1]:
+        pfad += "/"
+    return pfad
+
+
+def rule_s4_canonical(pages: list[Page], rep: Report, url_index: dict[str, Page]) -> None:
     for p in pages:
         if p.kind == "utility" or p.is_noindex:
             continue
@@ -685,9 +704,7 @@ def rule_s4_canonical(pages, rep, url_index):
         if not parsed.scheme or not parsed.netloc:
             rep.block("S4", p.url_path, f"Canonical ist nicht absolut: \"{can}\"")
             continue
-        target = parsed.path or "/"
-        if not target.endswith("/") and "." not in target.rsplit("/", 1)[-1]:
-            target += "/"
+        target = _als_ordner(parsed.path)
         if target not in url_index:
             rep.warn("S4", p.url_path,
                      f"Canonical zeigt auf \"{target}\", diese Seite liegt nicht im Build")
@@ -736,7 +753,7 @@ LOCALBUSINESS_TYPES = (
 )
 
 
-def _where(urls, limit=3):
+def _where(urls: Iterable[str], limit: int = 3) -> str:
     """Fundstellen kompakt: erste paar Seiten, danach Zaehler."""
     urls = sorted(set(urls))
     if len(urls) <= limit:
@@ -744,18 +761,18 @@ def _where(urls, limit=3):
     return ", ".join(urls[:limit]) + f" (+{len(urls) - limit} weitere)"
 
 
-def _types(node):
+def _types(node: Knoten) -> list[str]:
     t = node.get("@type", "")
     if isinstance(t, list):
         return [str(x).lower() for x in t]
     return [str(t).lower()]
 
 
-def _is_localbusiness(node):
+def _is_localbusiness(node: Knoten) -> bool:
     return any(t in LOCALBUSINESS_TYPES for t in _types(node))
 
 
-def rule_s5_schema(pages, rep, project_kind):
+def rule_s5_schema(pages: list[Page], rep: Report, project_kind: str) -> None:
     """Schema liegt meist im gemeinsamen Layout. Befunde werden deshalb projektweit
     gebuendelt statt 22x dieselbe Zeile zu melden."""
     found_lb = False
@@ -798,7 +815,7 @@ def rule_s5_schema(pages, rep, project_kind):
             rep.warn("S5", "projektweit", "keine Organization im Build gefunden")
 
 
-def _norm_phone(s):
+def _norm_phone(s: str) -> str:
     """+49 30 x, 0049 30 x, +49 (0)30 x und 030 x muessen dasselbe ergeben."""
     digits = re.sub(r"\D", "", s or "")
     if digits.startswith("00"):
@@ -809,7 +826,7 @@ def _norm_phone(s):
     return digits
 
 
-def _phone_candidates(text):
+def _phone_candidates(text: str) -> list[str]:
     """Telefon-Treffer ohne Datums-Fehlalarme, mindestens 9 Ziffern (DE mit Vorwahl)."""
     out = []
     for raw in PHONE_RE.findall(text):
@@ -822,8 +839,9 @@ def _phone_candidates(text):
     return out
 
 
-def rule_s6_nap(pages, rep):
-    schema_phones, schema_addr = {}, {}
+def rule_s6_nap(pages: list[Page], rep: Report) -> None:
+    schema_phones: dict[str, str] = {}
+    schema_addr: dict[str, tuple[str, str]] = {}
     for p in pages:
         for node in p.jsonld:
             if "__broken__" in node or not _is_localbusiness(node):
@@ -858,17 +876,17 @@ def rule_s6_nap(pages, rep):
                       f"Schema-{key} \"{val}\" kommt im sichtbaren Text nirgends vor")
 
     # Schreibweisen-Drift derselben Nummer projektweit
-    variants = defaultdict(set)
+    variants: defaultdict[str, set[str]] = defaultdict(set)
     for p in pages:
         for cleaned in _phone_candidates(p.text):
             variants[_norm_phone(cleaned)].add(cleaned)
-    for norm, forms in variants.items():
+    for forms in variants.values():
         if len(forms) > 1:
             rep.block("S6", "projektweit",
                       f"dieselbe Nummer in {len(forms)} Schreibweisen: {sorted(forms)}")
 
 
-def rule_s7_images(pages, rep, root):
+def rule_s7_images(pages: list[Page], rep: Report, root: Path) -> None:
     total, modern, checked_files = 0, 0, set()
     for p in pages:
         for img in p.parser.images:
@@ -905,7 +923,7 @@ def rule_s7_images(pages, rep, root):
         rep.skip("S7", "keine img-Elemente im Build gefunden")
 
 
-def _resolve_asset(src, page, root):
+def _resolve_asset(src: str, page: Page, root: Path) -> Path | None:
     if src.startswith(("http://", "https://", "//")):
         return None
     src = src.split("?")[0].split("#")[0]
@@ -914,12 +932,15 @@ def _resolve_asset(src, page, root):
     return (page.path.parent / src).resolve()
 
 
-def _robots_groups(content):
+def _robots_groups(content: str) -> list[RobotsGruppe]:
     """robots.txt in Gruppen zerlegen: [([agents], [(allow|disallow, pfad)])].
     Aufeinanderfolgende User-agent-Zeilen bilden EINE Gruppe (RFC 9309),
     Kommentare fallen weg. Die alte Fassung hat bei jeder User-agent-Zeile
     neu angefangen und damit gestapelte Gruppen uebersehen."""
-    groups, agents, rules, in_rules = [], [], [], False
+    groups: list[RobotsGruppe] = []
+    agents: list[str] = []
+    rules: list[Regelzeile] = []
+    in_rules = False
     for raw in content.splitlines():
         line = raw.split("#", 1)[0].strip()
         if ":" not in line:
@@ -939,7 +960,7 @@ def _robots_groups(content):
     return groups
 
 
-def _fully_blocked(rules):
+def _fully_blocked(rules: list[Regelzeile]) -> bool:
     """Ganze Seite gesperrt: Disallow auf die Wurzel und kein gueltiges Allow.
     Gueltig ist ein Pfad nur mit "/" oder "*" vorne, "Allow: nonsense" hebt
     nichts auf. Jedes gueltige Allow gilt als Ausnahme, also keine Komplettsperre
@@ -949,7 +970,7 @@ def _fully_blocked(rules):
     return root_block and not any_allow
 
 
-def _blocked_ai_bots(groups):
+def _blocked_ai_bots(groups: list[RobotsGruppe]) -> dict[str, Any]:
     """Welche KI-Bots komplett gesperrt sind, getrennt nach Zweck. Mehrere Gruppen
     fuer denselben Bot werden zusammengelegt. Ein Bot ohne eigene Gruppe folgt der
     *-Gruppe: deren Komplettsperre steht nur einmal unter "alle" und wird NICHT je
@@ -957,7 +978,7 @@ def _blocked_ai_bots(groups):
     Komplettsperre."""
     star = [r for agents, rules in groups if "*" in agents for r in rules]
     star_blocks = _fully_blocked(star)
-    out = {"alle": star_blocks, "suche": [], "abruf": [], "training": []}
+    out: dict[str, Any] = {"alle": star_blocks, "suche": [], "abruf": [], "training": []}
     for key, bots in (("suche", AI_SEARCH_BOTS), ("abruf", AI_USER_BOTS),
                       ("training", AI_TRAINING_BOTS)):
         for bot in bots:
@@ -967,7 +988,12 @@ def _blocked_ai_bots(groups):
     return out
 
 
-def rule_s8_robots_sitemap(pages, rep, root, url_index):
+def rule_s8_robots_sitemap(_pages: list[Page], rep: Report, root: Path, url_index: dict[str, Page]) -> None:
+    _pruefe_robots(rep, root)
+    _pruefe_sitemap(rep, root, url_index)
+
+
+def _pruefe_robots(rep: Report, root: Path) -> None:
     robots = root / "robots.txt"
     if not robots.is_file():
         rep.block("S8", "robots.txt", "robots.txt fehlt im Build")
@@ -1006,6 +1032,8 @@ def rule_s8_robots_sitemap(pages, rep, root, url_index):
                      f"Trainings-Bot \"{agent}\" gesperrt ({note}). Kundenentscheidung, "
                      "im Projekt dokumentieren")
 
+
+def _pruefe_sitemap(rep: Report, root: Path, url_index: dict[str, Page]) -> None:
     sitemap_urls = _collect_sitemap_urls(root, rep)
     if sitemap_urls is None:
         rep.block("S8", "sitemap", "keine sitemap.xml / sitemap-index.xml im Build")
@@ -1015,9 +1043,7 @@ def rule_s8_robots_sitemap(pages, rep, root, url_index):
         return
 
     for url in sorted(sitemap_urls):
-        path = urlparse(url).path or "/"
-        if not path.endswith("/") and "." not in path.rsplit("/", 1)[-1]:
-            path += "/"
+        path = _als_ordner(urlparse(url).path)
         page = url_index.get(path)
         if page is None:
             rep.block("S8", "sitemap", f"URL \"{path}\" hat keine ausgelieferte Datei")
@@ -1029,17 +1055,12 @@ def rule_s8_robots_sitemap(pages, rep, root, url_index):
 
     indexable = {u for u, p in url_index.items()
                  if p.kind == "content" and not p.is_noindex}
-    listed = set()
-    for url in sitemap_urls:
-        path = urlparse(url).path or "/"
-        if not path.endswith("/") and "." not in path.rsplit("/", 1)[-1]:
-            path += "/"
-        listed.add(path)
+    listed = {_als_ordner(urlparse(url).path) for url in sitemap_urls}
     for missing in sorted(indexable - listed):
         rep.warn("S8", "sitemap", f"Inhaltsseite \"{missing}\" fehlt in der Sitemap")
 
 
-def _collect_sitemap_urls(root: Path, rep=None):
+def _collect_sitemap_urls(root: Path, rep: Report | None = None) -> set[str] | None:
     files = sorted(root.glob("sitemap*.xml"))
     if not files:
         return None
@@ -1060,7 +1081,7 @@ def _collect_sitemap_urls(root: Path, rep=None):
     return urls
 
 
-def rule_s9_real_text(pages, rep):
+def rule_s9_real_text(pages: list[Page], rep: Report) -> None:
     for p in pages:
         if p.kind != "content":
             continue
@@ -1077,12 +1098,12 @@ def rule_s9_real_text(pages, rep):
                      f"WebGL/Canvas-Flaeche vorhanden, aber nur {p.word_count} Woerter Inhalt")
 
 
-def _count_facts(text):
+def _count_facts(text: str) -> set[str]:
     """Zitierfaehige Fakten zaehlen. Enthaltene Treffer werden verworfen, damit
     "ab 10 EUR" nicht zusaetzlich als "10 EUR" mitzaehlt (Codex-Review 31.07.)."""
     spans = [(m.start(), m.end(), m.group(0).strip().lower())
              for m in list(FACT_RE.finditer(text)) + list(PRICE_RE.finditer(text))]
-    kept = []
+    kept: list[tuple[int, int, str]] = []
     for start, end, text_ in sorted(spans, key=lambda x: (x[0], -(x[1] - x[0]))):
         if any(start >= ks and end <= ke for ks, ke, _ in kept):
             continue
@@ -1090,7 +1111,7 @@ def _count_facts(text):
     return {t for _, _, t in kept}
 
 
-def rule_s10_geo(pages, rep):
+def rule_s10_geo(pages: list[Page], rep: Report) -> None:
     for p in pages:
         if p.kind != "content":
             continue
@@ -1124,8 +1145,9 @@ def rule_s10_geo(pages, rep):
 CSS_SCAN_LIMIT = 200
 
 
-def rule_s11_external_hosts(pages, rep, root, muster=(), ausgeschlossen=None):
-    hits = defaultdict(list)
+def rule_s11_external_hosts(pages: list[Page], rep: Report, root: Path, muster: Sequence[str] = (),
+                            ausgeschlossen: list[Ausschluss] | None = None) -> None:
+    hits: defaultdict[str, list[str]] = defaultdict(list)
     for p in pages:
         for pattern in FONT_CDN_PATTERNS:
             if pattern in p.raw:
@@ -1142,16 +1164,18 @@ def rule_s11_external_hosts(pages, rep, root, muster=(), ausgeschlossen=None):
     for css in css_files[:CSS_SCAN_LIMIT]:
         try:
             content = css.read_text(encoding="utf-8", errors="replace")
-        except OSError:
+        except OSError as exc:
+            rep.warn("S11", css.relative_to(root).as_posix(),
+                     f"CSS nicht lesbar, Fremd-Font-Hosts hier ungeprueft: {exc.strerror}")
             continue
         for pattern in FONT_CDN_PATTERNS:
             if pattern in content:
                 hits[pattern].append(css.relative_to(root).as_posix())
-    for pattern, where in hits.items():
-        rep.block("S11", ", ".join(sorted(set(where))[:4]),
+    for pattern, fundorte in hits.items():
+        rep.block("S11", ", ".join(sorted(set(fundorte))[:4]),
                   f"Fremd-Font-Host \"{pattern}\" im Build (Schriften lokal hosten)")
 
-    external = defaultdict(set)
+    external: defaultdict[str, set[str]] = defaultdict(set)
     for p in pages:
         for m in re.finditer(r'<script[^>]+src=["\']https?://([^/"\']+)', p.raw, re.IGNORECASE):
             external[m.group(1)].add(p.url_path)
@@ -1162,9 +1186,8 @@ def rule_s11_external_hosts(pages, rep, root, muster=(), ausgeschlossen=None):
                  f"externes Script von \"{host}\", Consent-Pflicht pruefen")
 
 
-def rule_s12_internal_links(pages, rep, url_index):
-    graph = defaultdict(set)
-    incoming = defaultdict(set)
+def rule_s12_internal_links(pages: list[Page], rep: Report, url_index: dict[str, Page]) -> None:
+    graph: defaultdict[str, set[str]] = defaultdict(set)
     for p in pages:
         for href, text in p.parser.anchors:
             if not href or href.startswith(("http://", "https://", "mailto:", "tel:", "#", "javascript:")):
@@ -1179,11 +1202,9 @@ def rule_s12_internal_links(pages, rep, url_index):
                 path = os.path.normpath(base + target)
                 if not path.startswith("/"):
                     path = "/" + path
-            if not path.endswith("/") and "." not in path.rsplit("/", 1)[-1]:
-                path += "/"
+            path = _als_ordner(path)
             if path in url_index:
                 graph[p.url_path].add(path)
-                incoming[path].add(p.url_path)
 
             label = text.strip().lower().rstrip(".!:")
             if label in VAGUE_ANCHORS:
@@ -1215,7 +1236,7 @@ def rule_s12_internal_links(pages, rep, url_index):
             rep.block("S12", url, f"{depth[url]} Klicks von der Startseite entfernt (Maximum 3)")
 
 
-def _as_number(text):
+def _as_number(text: str) -> float | None:
     """Reine Zahl aus einem Text ziehen, Tausenderpunkt und Komma egal.
     None, wenn es keine Zahl ist. Genau das ist der Schutz vor Fehlalarm:
     data-value="filter-lack" faellt hier raus."""
@@ -1227,7 +1248,7 @@ def _as_number(text):
         return None
 
 
-def rule_s13_platzhalter(pages, rep):
+def rule_s13_platzhalter(pages: list[Page], rep: Report) -> None:
     """Der Wert steht nur im Attribut oder im JavaScript, im HTML steht eine Luege.
 
     Gefunden an einer echten Seite: drei Zaehler lieferten an jeden Crawler
@@ -1245,7 +1266,7 @@ def rule_s13_platzhalter(pages, rep):
             if wert is None or wert == 0:
                 continue                      # Attribut ohne echte Zahl, kein Fall
             # Einheit oder Zeichen hinter der Zahl darf nicht schuetzen: "0 km"
-            # und "0+" sind derselbe Fehler wie "0". Gemessen an hochbau-mayer,
+            # und "0+" sind derselbe Fehler wie "0". Gemessen an einer echten Seite,
             # wo genau der vierte Zaehler ein " km" trug und sonst durchgerutscht
             # waere. Steht eine echte Zahl im Text, ist alles in Ordnung.
             im_text = re.search(r"\d[\d.,\s]*", text)
@@ -1270,10 +1291,7 @@ def rule_s13_platzhalter(pages, rep):
                 rep.block("S13", p.url_path,
                           f"H{lvl} besteht nur aus dem Platzhalter \"{t}\"")
 
-
-# ---------------------------------------------------------------- Ausgabe
-
-def _namen(wert):
+def _namen(wert: Any) -> list[str]:
     """Namen aus einem Schema-Feld, das Text, Objekt mit name oder Liste davon sein kann."""
     if isinstance(wert, str):
         return [wert]
@@ -1284,7 +1302,7 @@ def _namen(wert):
     return []
 
 
-def _angebote(wert, tiefe=0):
+def _angebote(wert: Any, tiefe: int = 0) -> list[str]:
     """Namen der angebotenen Leistungen: itemOffered.name unter makesOffer oder
     hasOfferCatalog, auch in verschachtelten Katalogen. Katalog-Namen selbst sind
     Rubriken und zaehlen nicht."""
@@ -1299,11 +1317,11 @@ def _angebote(wert, tiefe=0):
     return out
 
 
-def _sauber(text):
+def _sauber(text: str | None) -> str:
     return re.sub(r"\s+", " ", (text or "").lower()).strip()
 
 
-def rule_s14_ort_und_leistungen(pages, rep):
+def rule_s14_ort_und_leistungen(pages: list[Page], rep: Report) -> None:
     """Nur Warnungen (seit 08.12.2026). Zwei Messungen fuer lokale Seiten:
     steht der Ort im Title, und hat jede Leistung aus dem Schema eine eigene Seite."""
     orte, leistungen = [], []
@@ -1351,15 +1369,17 @@ def rule_s14_ort_und_leistungen(pages, rep):
                                       "(kein Title und kein H1 einer Unterseite nennt sie)")
 
 
-def guess_project_kind(pages):
+def guess_project_kind(pages: list[Page]) -> str:
     """local = lokale Kundenseite (Impressum + Adresse), sonst content."""
-    text = " ".join(p.text for p in pages).lower()
     has_legal = any(p.kind == "legal" for p in pages)
     has_plz = bool(re.search(r"\b\d{5}\s+[A-ZÄÖÜ][a-zäöüß]+", " ".join(p.text for p in pages)))
     return "local" if (has_legal and has_plz) else "content"
 
 
-def render_text(project, root, mode, pages, rep, ausgeschlossen=(), konkurrenten=()):
+# ---------------------------------------------------------------- Ausgabe
+
+def render_text(project: Path, root: Path, mode: str | None, pages: list[Page], rep: Report,
+                ausgeschlossen: Sequence[Ausschluss] = (), konkurrenten: Sequence[str] = ()) -> str:
     out = []
     status = "ROT" if rep.has_blocker else "GRUEN"
     out.append(f"SEO-MESSUNG: {status}")
@@ -1380,8 +1400,7 @@ def render_text(project, root, mode, pages, rep, ausgeschlossen=(), konkurrenten
     out.append(f"{'Regel':<6}{'Thema':<28}{'Ergebnis':<14}Messwert")
     out.append("-" * 92)
 
-    for rule in [f"S{i}" for i in range(1, 14)]:
-        name = RULE_TITLES[rule]
+    for rule, name in RULE_TITLES.items():
         if rule in rep.unchecked:
             out.append(f"{rule:<6}{name:<28}{'UNGEPRUEFT':<14}{rep.unchecked[rule]}")
             continue
@@ -1430,7 +1449,7 @@ def render_text(project, root, mode, pages, rep, ausgeschlossen=(), konkurrenten
 
 # ---------------------------------------------------------------- Main
 
-def main():
+def main() -> int:
     ap = argparse.ArgumentParser(description="SEO-Gate: misst eine gebaute Website gegen feste Regeln")
     ap.add_argument("project", help="Projektordner oder gebaute Seite, z.B. beispiel")
     ap.add_argument("--json", action="store_true", help="maschinenlesbare Ausgabe")
@@ -1453,7 +1472,7 @@ def main():
               f"Bei Astro-Projekten zuerst 'npm run build' laufen lassen.", file=sys.stderr)
         return 2
 
-    ausgeschlossen = []
+    ausgeschlossen: list[Ausschluss] = []
     pages = load_pages(root, muster, ausgeschlossen)
     if not pages:
         print(f"SEO-MESSUNG: UNGEPRUEFT\n\nKeine HTML-Seiten unter {root}.", file=sys.stderr)
@@ -1465,13 +1484,13 @@ def main():
 
     only = {r.strip().upper() for r in args.only.split(",")} if args.only else None
 
-    def run(rule, fn, *fargs):
+    def run(rule: str, fn: Callable[..., None], *fargs: Any) -> None:
         if only and rule not in only:
             rep.skip(rule, "per --only uebersprungen")
             return
         try:
             fn(*fargs)
-        except Exception as exc:                       # eine Regel darf nie alles killen
+        except Exception as exc:  # noqa: BLE001  (eine Regel darf nie alle killen, sie gilt dann als ungeprueft)
             rep.skip(rule, f"Messfehler: {type(exc).__name__}: {exc}")
 
     run("S1", rule_s1_title, pages, rep)

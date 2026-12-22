@@ -8,7 +8,6 @@ Aufruf:  python3 test_stand_check.py            Faelle gegen das echte Skript
          python3 test_stand_check.py --mutanten zusaetzlich Sabotage: jeder Mutant
                                                  muss eine FEHLER-Zeile ausloesen
 """
-import os
 import subprocess
 import sys
 import tempfile
@@ -120,9 +119,9 @@ MUTANTEN = [
     ('Hauptordner wird nicht mehr gelesen',
      "        gefunden.append(projekt)\n", "        pass\n"),
     ('Hauptordner misst seine Pakete mit',
-     "            mess = messen(o, ausser)\n", "            mess = messen(o)\n"),
+     "    return messen(projekt, ausser)\n", "    return messen(projekt)\n"),
     ('GILT-Unterordner gilt als zweiter Stand',
-     "        return (wurzel_status == 'GILT' and o != projekt", "        return (False and o != projekt"),
+     "    return (wurzel_status == 'GILT' and o != projekt", "    return (False and o != projekt"),
     ('Widerspruch Hauptordner gegen Unterordner faellt weg',
      "if wurzel_status in STATUS_WERTE and wurzel_status != 'GILT':", "if False:"),
     ('Schlusssatz behauptet immer genau einen Stand',

@@ -1,0 +1,20 @@
+# Nur Einstellungen für die Prüfwerkzeuge, kein Paket.
+[tool.ruff]
+target-version = "py312"
+line-length = 120
+
+[tool.ruff.lint]
+select = ["E4", "E7", "E9", "F", "I", "B", "BLE", "S110", "S112", "C4", "PLE", "RUF100", "UP"]
+
+[tool.mypy]
+python_version = "3.12"
+disallow_untyped_defs = true
+warn_unused_ignores = true
+warn_redundant_casts = true
+exclude = ["test_.*\\.py$"]
+
+[tool.coverage.run]
+source = ["."]
+omit = ["*/test_*.py"]
+branch = true
+patch = ["subprocess"]          # die Tests starten die Werkzeuge als eigene Prozesse

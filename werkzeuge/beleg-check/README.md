@@ -1,6 +1,6 @@
 # Beleg-Check
 
-Ein Modell, das „alle 8 Punkte erledigt" meldet, kann sich irren. Hier steht zu jedem Schritt ein Prüfbefehl mit Erwartung in der Laufdatei, und das Skript entscheidet.
+Ein Modell, das „alle 8 Punkte erledigt“ meldet, kann sich irren. Hier steht zu jedem Schritt ein Prüfbefehl mit Erwartung in der Laufdatei, und das Skript entscheidet.
 
 ````markdown
 ```belege
@@ -24,7 +24,7 @@ Die Laufdatei heißt `DIRIGENT-LAUF-<name>.md` und liegt in `.planning/` unter d
 
 ```bash
 python3 beleg_check.py --wurzel ORDNER ORDNER/.planning/DIRIGENT-LAUF-x.md
-python3 beleg_check.py --selbsttest
+python3 test_beleg_check.py
 ```
 
 Mit `--schreiben` trägt das Skript seinen Stand selbst in die Laufdatei ein.

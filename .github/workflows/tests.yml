@@ -1,10 +1,25 @@
 name: Tests
-on: [push]
+on: [push, pull_request]
 permissions:
   contents: read
 jobs:
   tests:
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v4
-      - run: bash pruefe_alles.sh
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - name: Alle Tests, noch ohne ein einziges Zusatzpaket
+        run: bash pruefe_alles.sh
+      - run: pip install -r requirements-dev.txt
+      - name: Linter
+        run: ruff check .
+      - name: Typen
+        run: for f in werkzeuge/*/*_check.py werkzeuge/*/repo_schranke.py; do case "$f" in */test_*) ;; *) mypy "$f" || exit 1 ;; esac; done
+      - name: Abdeckung
+        run: |
+          for t in werkzeuge/*/test_*.py; do coverage run "$t" > /dev/null; done
+          coverage combine -q
+          coverage report

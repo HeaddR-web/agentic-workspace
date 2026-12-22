@@ -31,6 +31,8 @@ import subprocess
 import sys
 import tempfile
 import time
+from collections.abc import Iterator
+from typing import Any
 
 SKILLSPECTOR = os.path.expanduser("~/.local/bin/skillspector")
 CACHE = os.path.expanduser("~/.cache/repo-schranke")
@@ -40,6 +42,11 @@ HINTERGRUND_TIMEOUT = 900       # der eigentliche Scan darf 15 Minuten
 LOG = os.path.join(CACHE, "gate.log")
 GIT_ENV = dict(os.environ, GIT_TERMINAL_PROMPT="0", GIT_ASKPASS="true", SSH_ASKPASS="true",
                GIT_SSH_COMMAND="ssh -o BatchMode=yes")
+
+Quelle = tuple[str, str, str | None]  # roh aus dem Befehl, Anlass, Zweig oder Tag
+Ziel = dict[str, Any]  # {"url", "ref"} fuer entfernte Repos, {"pfad"} fuer lokale
+Treffer = dict[str, Any]  # ein Eintrag aus "issues" im SkillSpector-Bericht
+Bewertet = tuple[Treffer, str | None]  # Treffer und Grund der Entschaerfung
 
 # ---------------------------------------------------------------- Erkennung
 
@@ -66,12 +73,12 @@ GIT_OPT_MIT_WERT = {"-b", "--branch", "--depth", "-o", "--origin", "-c", "--conf
                     "--server-option", "--bundle-uri", "--name"}
 
 
-def schwaerzen(text):
+def schwaerzen(text: str) -> str:
     """Zugangsdaten in URLs nie in Meldungen oder Logs zeigen."""
     return re.sub(r"(://)[^/@\s]+@", r"\1***@", text)
 
 
-def _segmente(befehl):
+def _segmente(befehl: str) -> Iterator[list[str]]:
     """Befehl an ; && || | und Zeilenumbruch in einzelne Aufrufe zerlegen."""
     for t in re.split(r"\s*(?:&&|\|\||;|\n|\|)\s*", befehl):
         try:
@@ -80,7 +87,7 @@ def _segmente(befehl):
             yield t.split()
 
 
-def _ohne_praefix(w):
+def _ohne_praefix(w: list[str]) -> list[str]:
     """VAR=1, env, sudo -u x, nohup ... vor dem eigentlichen Programm abschneiden."""
     i = 0
     while i < len(w):
@@ -95,7 +102,7 @@ def _ohne_praefix(w):
     return w[i:]
 
 
-def _git_positionen(rest):
+def _git_positionen(rest: list[str]) -> tuple[list[str], str | None]:
     """Positionsargumente nach clone / submodule add, plus Zweig aus -b."""
     pos, ref, i = [], None, 0
     while i < len(rest):
@@ -113,7 +120,7 @@ def _git_positionen(rest):
     return pos, ref
 
 
-def ziele_finden(befehl):
+def ziele_finden(befehl: str) -> tuple[list[Quelle], list[str]]:
     """Liefert (quellen, harte_gruende). quellen: Liste (roh, anlass, ref)."""
     quellen = []
     hart = [grund for muster, grund in HART if muster.search(befehl)]
@@ -163,7 +170,7 @@ def ziele_finden(befehl):
     return quellen, hart
 
 
-def quelle_aufloesen(roh, ref, cwd):
+def quelle_aufloesen(roh: str, ref: str | None, cwd: str | None) -> Ziel | None:
     """-> {"url", "ref"} fuer entfernte Repos, {"pfad"} fuer lokale, None wenn unklar."""
     z = roh.strip().strip("'\"")
     if not z or "$" in z or "`" in z:
@@ -172,7 +179,7 @@ def quelle_aufloesen(roh, ref, cwd):
     z = re.sub(r"^((?:https?|git)://)[^/@\s]+@", r"\1", z)  # Zugangsdaten raus
     m = re.match(r"^(?:https?://|ssh://git@|git@)github\.com[/:]([^/]+)/([^/@\s#]+)(?:/tree/([^/\s]+))?(?:@([^/\s]+))?", z)
     if m:
-        return {"url": f"https://github.com/{m.group(1)}/{re.sub(r'.git$', '', m.group(2))}",
+        return {"url": f"https://github.com/{m.group(1)}/{m.group(2).removesuffix('.git')}",
                 "ref": ref or m.group(3) or m.group(4)}
     m = re.match(r"^((?:https?|ssh|git)://[^/]+/[^@\s]+?)(?:@([^/@\s]+))?$", z)
     if m:
@@ -189,7 +196,7 @@ def quelle_aufloesen(roh, ref, cwd):
     return None
 
 
-def commit_ermitteln(url, ref):
+def commit_ermitteln(url: str, ref: str | None) -> tuple[str | None, str | None]:
     """-> (hash, None) oder (None, grund). Zwei Versuche, weil GitHub hier gelegentlich haengt."""
     if ref and re.fullmatch(r"[0-9a-f]{7,40}", ref):
         return ref, None
@@ -245,7 +252,7 @@ INSTALLER_OK = re.compile(
 ADRESSE = re.compile(r"https?://|[a-z0-9-]+\.[a-z]{2,}/|\$\{?[A-Za-z_]", re.I)
 
 
-def _harmloser_kommentar(i):
+def _harmloser_kommentar(i: Treffer) -> bool:
     """Hidden-Instructions-Treffer, der nur ein normaler Kommentar/BOM/Leerzeichen ist."""
     f = i.get("finding") or ""
     if f.strip("\ufeff\u200b\u200c\u200d \n") == "":
@@ -255,7 +262,7 @@ def _harmloser_kommentar(i):
     return False
 
 
-def _umfeld(text, fund, weite=300):
+def _umfeld(text: str, fund: str, weite: int = 300) -> str:
     """Nur der Text rund um den Treffer zaehlt, nicht die ganze Datei."""
     pos = text.lower().find(fund.lower()) if fund else -1
     if pos < 0:
@@ -263,7 +270,7 @@ def _umfeld(text, fund, weite=300):
     return text[max(0, pos - weite):pos + len(fund) + weite]
 
 
-def _nur_als_suchmuster(fund, schnipsel):
+def _nur_als_suchmuster(fund: str, schnipsel: str) -> bool:
     """Pruefskript, das nach eval(atob( sucht: Treffer steht nur in Regex oder Beschriftung."""
     if not fund or not re.search(r"\\s\*|\\\(", schnipsel):
         return False
@@ -277,9 +284,10 @@ def _nur_als_suchmuster(fund, schnipsel):
     return True
 
 
-def bewerten(bericht):
+def bewerten(bericht: dict[str, Any]) -> tuple[list[Bewertet], list[Bewertet]]:
     """Teilt die relevanten Treffer in (blocker, notizen). Notiz = mit Grund entschaerft."""
-    blocker, notizen = [], []
+    blocker: list[Bewertet] = []
+    notizen: list[Bewertet] = []
     for i in bericht.get("issues", []):
         kat = i.get("category") or ""
         muster = i.get("pattern") or ""
@@ -322,7 +330,7 @@ def bewerten(bericht):
 
 # ---------------------------------------------------------------- Scan
 
-def _log(zeile):
+def _log(zeile: str) -> None:
     try:
         os.makedirs(CACHE, exist_ok=True)
         with open(LOG, "a") as fh:
@@ -331,15 +339,16 @@ def _log(zeile):
         pass
 
 
-def _pfade(schluessel):
+def _pfade(schluessel: str) -> tuple[str, str]:
     k = hashlib.sha256(schluessel.encode()).hexdigest()[:24]
     return os.path.join(CACHE, k + ".json"), os.path.join(CACHE, k + ".lauf")
 
 
-def _laeuft(lauf):
+def _laeuft(lauf: str) -> bool:
     """Haelt ein lebender Hintergrund-Scan den Lock fuer diese Quelle?"""
     try:
-        pid = int(open(lauf).read().strip() or 0)
+        with open(lauf) as fh:
+            pid = int(fh.read().strip() or 0)
         if time.time() - os.path.getmtime(lauf) > HINTERGRUND_TIMEOUT + 120:
             return False
         if pid:
@@ -349,14 +358,14 @@ def _laeuft(lauf):
         return False
 
 
-def _entfernen(pfad):
+def _entfernen(pfad: str) -> None:
     try:
         os.remove(pfad)
     except OSError:
         pass
 
 
-def hintergrund(auftrag):
+def hintergrund(auftrag: dict[str, Any]) -> None:
     """Eigener Prozess: holt den Stand, scannt ohne Zeitdruck, legt das Ergebnis ab."""
     ergebnis, lauf = _pfade(auftrag["schluessel"])
     try:
@@ -391,7 +400,8 @@ def hintergrund(auftrag):
                 if not os.path.exists(aus):
                     bericht = {"_fehler": f"Scan ohne Bericht beendet (Code {r.returncode})."}
                 else:
-                    bericht = json.load(open(aus))
+                    with open(aus) as fh:
+                        bericht = json.load(fh)
                     if bericht.get("execution_successful") is False:
                         bericht = {"_fehler": "SkillSpector meldet einen abgebrochenen Scan."}
             except subprocess.TimeoutExpired:
@@ -409,7 +419,7 @@ def hintergrund(auftrag):
         _entfernen(lauf)
 
 
-def scannen(ziel):
+def scannen(ziel: Ziel) -> tuple[dict[str, Any] | None, str | None]:
     """Liefert (bericht | None, hinweis | None). Wartet hoechstens WARTEN Sekunden."""
     os.makedirs(CACHE, exist_ok=True)
     if not os.path.exists(SKILLSPECTOR):
@@ -418,7 +428,7 @@ def scannen(ziel):
     if "url" in ziel:
         commit, grund = commit_ermitteln(ziel["url"], ziel.get("ref"))
         if not commit:
-            return None, grund + " Ungeprueft."
+            return None, f"{grund} Ungeprueft."
         auftrag["commit"] = commit
         auftrag["schluessel"] = f"{ziel['url']}|{commit}"
     else:
@@ -437,7 +447,8 @@ def scannen(ziel):
         return None, ("Scan laeuft noch im Hintergrund (groessere Repos brauchen 2 bis 5 Minuten). "
                       "In ein paar Minuten denselben Befehl nochmal, dann ist das Ergebnis sofort da.")
     try:
-        bericht = json.load(open(ergebnis))
+        with open(ergebnis) as fh:
+            bericht = json.load(fh)
     except (OSError, ValueError):
         return None, "Scan-Ergebnis nicht lesbar."
     if "pfad" in ziel or "_fehler" in bericht:
@@ -449,7 +460,7 @@ def scannen(ziel):
 
 # ---------------------------------------------------------------- Ausgabe
 
-def antworten(codex, text):
+def antworten(codex: bool, text: str) -> None:
     """Anhalten: Claude fragt den Menschen, Codex blockt."""
     print(json.dumps({"hookSpecificOutput": {
         "hookEventName": "PreToolUse",
@@ -459,7 +470,7 @@ def antworten(codex, text):
     sys.exit(0)
 
 
-def befund_text(quelle, blocker):
+def befund_text(quelle: str, blocker: list[Bewertet]) -> str:
     zeilen = [f"SkillSpector hat in {quelle} {len(blocker)} ernsten Befund(e) gefunden:"]
     for i, _ in blocker[:6]:
         loc = i.get("location") or {}
@@ -472,9 +483,10 @@ def befund_text(quelle, blocker):
     return "\n".join(zeilen)
 
 
-def main():
+def main() -> None:
     if len(sys.argv) >= 3 and sys.argv[1] == "--bewerte":
-        b, n = bewerten(json.load(open(sys.argv[2])))
+        with open(sys.argv[2]) as fh:
+            b, n = bewerten(json.load(fh))
         print(json.dumps({"blocker": len(b), "notizen": len(n),
                           "blocker_liste": [f"{i['category']} | {i['pattern']} | {i['location']['file']}" for i, _ in b]},
                          ensure_ascii=False))
@@ -501,11 +513,11 @@ def main():
             meldungen.append(f"{anlass}: Quelle \"{roh or '?'}\" nicht erkennbar (Variable, Umschreibung "
                              "oder nicht vorhandener Pfad), deshalb ungeprueft.")
             continue
-        name = ziel.get("url") or ziel.get("pfad")
+        name = str(ziel.get("url") or ziel.get("pfad"))
         if ziel.get("ref"):
             name += f" @ {ziel['ref']}"
         bericht, hinweis = scannen(ziel)
-        if hinweis:
+        if bericht is None:
             _log(f"OFFEN {name}: {hinweis}")
             meldungen.append(f"{anlass} {name}: noch ungeprueft. {hinweis}")
             continue

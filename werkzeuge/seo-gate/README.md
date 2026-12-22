@@ -12,7 +12,7 @@ Misst eine gebaute Website offline, nur mit der Python-Standardbibliothek. Gepr�
 | S6 | Name, Adresse, Telefon stimmig | S13 | Platzhalter statt Inhalt |
 | S7 | Bilder | S14 | Ort und Leistungsseiten (warnt nur) |
 
-S13 stammt aus einem echten Fund: Zähler, die erst per JavaScript hochlaufen, stehen im HTML als „0 Jahre Erfahrung". Genau das lesen Suchmaschinen, die kein JavaScript ausführen.
+S13 stammt aus einem echten Fund: Zähler, die erst per JavaScript hochlaufen, stehen im HTML als „0 Jahre Erfahrung“. Genau das lesen Suchmaschinen, die kein JavaScript ausführen.
 
 ```bash
 python3 seo_check.py beispiel        # Seite mit eingebauten Fehlern, endet rot

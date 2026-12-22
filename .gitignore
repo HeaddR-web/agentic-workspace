@@ -5,3 +5,7 @@ __pycache__/
 .env.*
 _prozess/
 _alt/
+.coverage
+.coverage.*
+.mypy_cache/
+.ruff_cache/

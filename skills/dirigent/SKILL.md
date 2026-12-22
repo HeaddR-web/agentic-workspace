@@ -1,6 +1,6 @@
 ---
 name: dirigent
-description: Zerlegt eine Aufgabe in Teilaufgaben, ordnet jede dem passenden Agenten oder Skill zu, zeigt den Plan als Tabelle und startet erst nach Freigabe. Prüft danach jedes Ergebnis selbst. Bei „kümmer dich um X", „verteil das", „mach das mit den Agenten". Nicht für Aufgaben, die ein einzelner Agent allein löst.
+description: Zerlegt eine Aufgabe in Teilaufgaben, ordnet jede dem passenden Agenten oder Skill zu, zeigt den Plan als Tabelle und startet erst nach Freigabe. Prüft danach jedes Ergebnis selbst. Bei „kümmer dich um X“, „verteil das“, „mach das mit den Agenten“. Nicht für Aufgaben, die ein einzelner Agent allein löst.
 ---
 
 # Dirigent
@@ -17,7 +17,7 @@ Gekürzte Fassung des Skills, mit dem ich täglich arbeite. Der Dirigent ist imm
 
 **1. Verstehen.** Offene Laufdatei suchen (`.planning/DIRIGENT-LAUF-*.md`) und dort weitermachen, statt neu zu planen. Fehlt etwas, ohne das der Plan nicht stimmt, jetzt fragen. Keine Platzhalter im Plan.
 
-**2. Besetzen.** Je Schritt genau ein Zuständiger: fester Ablauf, sonst passender Agent, sonst ich selbst, sonst ausdrücklich „Lücke". Ein Agent braucht einen von drei Gründen, weil jeder Start Grundlast kostet:
+**2. Besetzen.** Je Schritt genau ein Zuständiger: fester Ablauf, sonst passender Agent, sonst ich selbst, sonst ausdrücklich „Lücke“. Ein Agent braucht einen von drei Gründen, weil jeder Start Grundlast kostet:
 - anderes Modell nötig
 - unabhängiger Blick nötig
 - die Arbeit liest so viel, dass der eigene Kontext leidet
@@ -47,4 +47,4 @@ Gekürzte Fassung des Skills, mit dem ich täglich arbeite. Der Dirigent ist imm
 - Zweiter Fehlschlag: Schritt gilt als ausgefallen, der Mensch entscheidet. Nie still selbst nachbauen und als Ergebnis des Agenten ausgeben.
 - Kippt ein Ergebnis den Plan: neuer Plan, neues Ja.
 
-**7. Abschließen.** Die Schlusszeile des Beleg-Checks steht wörtlich in der Meldung. Ohne GRUEN kein „alles belegt".
+**7. Abschließen.** Die Schlusszeile des Beleg-Checks steht wörtlich in der Meldung. Ohne GRUEN kein „alles belegt“.

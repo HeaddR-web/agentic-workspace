@@ -14,10 +14,20 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
 
-from seo_check import (  # noqa: E402
-    PageParser, Report, _blocked_ai_bots, _count_facts, _norm_phone,
-    _phone_candidates, _robots_groups, _where, rule_s8_robots_sitemap,
-    rule_s11_external_hosts, Page, rule_s14_ort_und_leistungen,
+from seo_check import (
+    Page,
+    PageParser,
+    Report,
+    _blocked_ai_bots,
+    _count_facts,
+    _norm_phone,
+    _phone_candidates,
+    _robots_groups,
+    _where,
+    render_text,
+    rule_s8_robots_sitemap,
+    rule_s11_external_hosts,
+    rule_s14_ort_und_leistungen,
 )
 
 FAILED = []
@@ -206,6 +216,24 @@ with tempfile.TemporaryDirectory() as tmp:
     check("Paket unter _deploy/ wird trotzdem gescannt",
           [f.where for f in rep.by_rule("S11") if f.level == "blocker"], ["css/a.css"])
 
+with tempfile.TemporaryDirectory() as tmp:
+    # Ein Link ins Leere wird gefunden, laesst sich aber nicht lesen.
+    root = Path(tmp)
+    (root / "weg.css").symlink_to(root / "gibt-es-nicht.css")
+    rep = Report()
+    rule_s11_external_hosts([], rep, root, [], [])
+    check("nicht lesbare CSS wird gemeldet statt still uebersprungen",
+          [(f.level, f.where, "ungeprueft" in f.message) for f in rep.by_rule("S11")],
+          [("warn", "weg.css", True)])
+
+print("\nAusgabe: jede Regel steht in der Tabelle, auch ungepruefte")
+rep = Report()
+for i in range(1, 15):
+    rep.skip(f"S{i}", f"Grund {i}")
+tabelle = render_text(Path("projekt"), Path("projekt"), "dist", [], rep)
+check("14 Zeilen UNGEPRUEFT", tabelle.count("UNGEPRUEFT"), 14)
+check("S14 mit Grund", "Grund 14" in tabelle, True)
+
 print("\nS14 (08.12.2026): Ort im Title und Leistungsseiten, nur Warnungen")
 LB = ('<script type="application/ld+json">{"@type":"AutoRepair","name":"Firma",'
       '"address":{"@type":"PostalAddress","addressLocality":"Musterstadt"},'
@@ -274,7 +302,7 @@ for bad in ["<h1>offen", "<a href=", "<p><div></p></div>", "", "<<<>>>",
     try:
         parse(bad)
         print(f"  ok    ueberlebt {bad[:24]!r}")
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001  (jeder Absturz soll als Testfehler zaehlen)
         print(f"  FEHL  Crash bei {bad[:24]!r}: {exc}")
         FAILED.append(f"crash {bad[:24]}")
 

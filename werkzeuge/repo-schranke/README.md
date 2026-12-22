@@ -30,7 +30,7 @@ In `.claude/settings.json`, der Scanner wird unter `~/.local/bin/skillspector` e
 }
 ```
 
-Mit `--codex` antwortet der Hook mit „deny" statt „ask". Fehlt der Scanner, hält er an, statt durchzuwinken.
+Mit `--codex` antwortet der Hook mit „deny“ statt „ask“. Fehlt der Scanner, hält er an, statt durchzuwinken.
 
 ```bash
 python3 test_repo_schranke.py

@@ -14,7 +14,7 @@ lauf() {
   fi
 }
 lauf "repo-schranke: Erkennung und Filter" python3 werkzeuge/repo-schranke/test_repo_schranke.py
-lauf "beleg-check: Selbsttest"             python3 werkzeuge/beleg-check/beleg_check.py --selbsttest
+lauf "beleg-check: Erwartungen und Blöcke" python3 werkzeuge/beleg-check/test_beleg_check.py
 lauf "stand-check: Fälle und Sabotage"     python3 werkzeuge/stand-check/test_stand_check.py --mutanten
 lauf "seo-gate: Regressionstests"          python3 werkzeuge/seo-gate/test_seo_check.py
 lauf "Beispiel-Lauf mit Belegen"           python3 werkzeuge/beleg-check/beleg_check.py .planning/DIRIGENT-LAUF-beispiel.md

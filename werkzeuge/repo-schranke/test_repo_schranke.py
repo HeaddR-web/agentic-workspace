@@ -1,8 +1,11 @@
 """Tests fuer repo_schranke.py: Erkennung, Aufloesung, Filter-Missbrauch. Kein Netz noetig."""
-import importlib.util, sys
+import importlib.util
+import sys
 from pathlib import Path
+
 spec = importlib.util.spec_from_file_location("g", Path(__file__).with_name("repo_schranke.py"))
-g = importlib.util.module_from_spec(spec); spec.loader.exec_module(g)
+g = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(g)
 
 fehler = 0
 def pruef(name, ok):
@@ -60,6 +63,10 @@ for name, cmd in [
 # Aufloesen
 a = g.quelle_aufloesen("https://user:tok@github.com/o/r.git", None, None)
 pruef("Token raus", a == {"url": "https://github.com/o/r", "ref": None})
+# Frueher stand hier das Muster .git$ ohne Maskierung: aus o/legit wurde o/l,
+# gescannt worden waere also ein fremdes Repo.
+a = g.quelle_aufloesen("https://github.com/o/legit", None, None)
+pruef("Name endet auf git", a["url"] == "https://github.com/o/legit")
 a = g.quelle_aufloesen("https://github.com/o/r/tree/v2", None, None)
 pruef("/tree/ref", a["ref"] == "v2")
 a = g.quelle_aufloesen("git+https://github.com/o/r.git@abc123", None, None)

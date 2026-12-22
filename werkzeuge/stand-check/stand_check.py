@@ -27,10 +27,14 @@ Status-Werte:
 
 Rueckgabe: 0 wenn sauber, 1 wenn etwas ungekennzeichnet oder widerspruechlich ist.
 """
+import itertools
 import os
 import re
 import sys
+from collections.abc import Iterable, Iterator
+from datetime import datetime
 from pathlib import Path
+from typing import NamedTuple
 
 STATUS_WERTE = ('GILT', 'VORSCHAU', 'VERWAIST', 'ARCHIV', 'INTERN')
 MARKER = '_STAND.md'
@@ -42,7 +46,21 @@ QUELLORDNER = {'src', 'public', 'docs', 'tests', 'scripts', 'linkedin', 'logo',
                'Kunden_media', 'promo', 'design', 'plan'}
 
 
-def haelt_seiten(ordner: Path, tiefe=3):
+class Messung(NamedTuple):
+    seiten: set[str]
+    neueste: float  # Zeitstempel der juengsten Datei, 0 bei leerem Ordner
+    gesperrt: list[str]  # was die ganze Seite fuer Google unsichtbar macht
+    einzeln: list[str]  # einzelne Seiten auf noindex, normal
+    formular: list[str]
+
+
+class Stand(NamedTuple):
+    status: str | None  # None: keine _STAND.md
+    grund: str | None
+    messung: Messung
+
+
+def haelt_seiten(ordner: Path, tiefe: int = 3) -> bool:
     """Liegt hier eine fertige Seite drin? Gemessen, nicht am Namen geraten."""
     for p in ordner.rglob('*.html'):
         if any(teil in UEBERSPRINGEN for teil in p.parts):
@@ -52,7 +70,7 @@ def haelt_seiten(ordner: Path, tiefe=3):
     return False
 
 
-def ausgabe_ordner(projekt: Path):
+def ausgabe_ordner(projekt: Path) -> list[Path]:
     """Alles finden, aus dem etwas rausgehen koennte.
 
     Bewusst NICHT ueber eine Namensliste. In einem Projekt hiess der live ausgelieferte
@@ -83,7 +101,7 @@ def ausgabe_ordner(projekt: Path):
     return gefunden
 
 
-def status_lesen(ordner: Path):
+def status_lesen(ordner: Path) -> tuple[str | None, str | None]:
     """Status und Begruendung aus der _STAND.md holen."""
     datei = ordner / MARKER
     if not datei.exists():
@@ -98,7 +116,7 @@ def status_lesen(ordner: Path):
     return treffer.group(1), (grund.group(1).strip() if grund else None)
 
 
-def seite_gesperrt(html: str):
+def seite_gesperrt(html: str) -> bool:
     """Robots-Meta mit noindex oder none, egal in welcher Reihenfolge die Attribute stehen.
 
     Bis 06.10.2026 stand hier ein Muster, das name=robots VOR noindex verlangte
@@ -114,18 +132,18 @@ def seite_gesperrt(html: str):
     return False
 
 
-def dateien(ordner: Path, ausser=()):
+def dateien(ordner: Path, ausser: Iterable[Path] = ()) -> Iterator[Path]:
     """Alle Dateien unter ordner. Uebersprungene und ausgenommene Ordner werden
     gar nicht erst betreten (node_modules kostet sonst Sekunden)."""
-    ausser = {str(a) for a in ausser}
+    ausgenommen = {str(a) for a in ausser}
     for wurzel, unter, namen in os.walk(ordner):
         unter[:] = sorted(u for u in unter if u not in UEBERSPRINGEN
-                          and os.path.join(wurzel, u) not in ausser)
+                          and os.path.join(wurzel, u) not in ausgenommen)
         for n in sorted(namen):
             yield Path(wurzel) / n
 
 
-def messen(ordner: Path, ausser=()):
+def messen(ordner: Path, ausser: Iterable[Path] = ()) -> Messung:
     """Nachsehen, was wirklich drinliegt, statt der Kennzeichnung zu glauben.
 
     ausser: Unterordner, die nicht mitzaehlen. Gebraucht fuer den Projektordner
@@ -139,7 +157,11 @@ def messen(ordner: Path, ausser=()):
     was die GANZE Seite unsichtbar macht: gesperrte Startseite, robots.txt auf
     Disallow, globale Kopfzeile, Passwortschutz.
     """
-    seiten, neueste, global_gesperrt, seiten_noindex, formular = set(), 0.0, [], [], []
+    seiten: set[str] = set()
+    neueste = 0.0
+    global_gesperrt: list[str] = []
+    seiten_noindex: list[str] = []
+    formular: list[str] = []
     for p in dateien(ordner, ausser):
         if not p.is_file():
             continue
@@ -169,11 +191,10 @@ def messen(ordner: Path, ausser=()):
     # mehr, sondern eine flaechige Sperre.
     if seiten and len(seiten_noindex) > len(seiten) / 2:
         global_gesperrt.append(f'{len(seiten_noindex)} von {len(seiten)} Seiten stehen auf noindex')
-    return {'seiten': seiten, 'neueste': neueste, 'gesperrt': global_gesperrt,
-            'einzeln': seiten_noindex, 'formular': formular}
+    return Messung(seiten, neueste, global_gesperrt, seiten_noindex, formular)
 
 
-def setzen(projekt: Path, ordnername: str, status: str, grund: str):
+def setzen(projekt: Path, ordnername: str, status: str, grund: str) -> None:
     ordner = projekt / ordnername
     if not ordner.is_dir():
         sys.exit(f'Ordner {ordnername} gibt es nicht in {projekt}')
@@ -189,93 +210,76 @@ def setzen(projekt: Path, ordnername: str, status: str, grund: str):
     print(f'{ordnername}/{MARKER} auf {status} gesetzt.')
 
 
-def main():
-    if len(sys.argv) < 2:
-        sys.exit(__doc__)
-    projekt = Path(sys.argv[1]).expanduser().resolve()
-    if not projekt.is_dir():
-        sys.exit(f'{projekt} ist kein Ordner')
+def teil_der_wurzel(o: Path, projekt: Path, wurzel_status: str | None) -> bool:
+    """Ein GILT-Unterordner in einem GILT-Projektordner ist ein Stueck desselben
+    Stands (Beispiel: ratgeber/ geht als ratgeber/ mit ins Paket), kein zweiter."""
+    return (wurzel_status == 'GILT' and o != projekt and o.parent == projekt
+            and status_lesen(o)[0] == 'GILT')
 
-    if '--setzen' in sys.argv:
-        i = sys.argv.index('--setzen')
-        try:
-            setzen(projekt, sys.argv[i + 1], sys.argv[i + 2], sys.argv[i + 3])
-        except IndexError:
-            sys.exit('--setzen braucht: <ordner> <STATUS> "<begruendung>"')
-        return
 
-    ordner = ausgabe_ordner(projekt)
-    if not ordner:
-        print(f'Keine Ausgabe-Ordner in {projekt.name} gefunden.')
-        return
+def projektordner_messen(projekt: Path, ordner: list[Path], wurzel_status: str | None) -> Messung:
+    """Was einzeln gemessen wird oder eine eigene Kennzeichnung traegt, zaehlt
+    nicht zum Hauptordner. _deploy nie."""
+    ausser = [projekt / '_deploy'] + [x for x in ordner if x != projekt]
+    ausser += [u for u in projekt.iterdir() if u.is_dir()
+               and ((u / MARKER).exists() or u.name in QUELLORDNER)]
+    ausser = [a for a in ausser if not teil_der_wurzel(a, projekt, wurzel_status)]
+    return messen(projekt, ausser)
 
-    print(f'Stand-Check: {projekt.name}\n')
-    befunde, maengel = {}, []
-    wurzel_status = status_lesen(projekt)[0] if projekt in ordner else None
 
-    def teil_der_wurzel(o):
-        # Ein GILT-Unterordner in einem GILT-Projektordner ist ein Stueck desselben
-        # Stands (Beispiel: ratgeber/ geht als ratgeber/ mit ins Paket), kein zweiter.
-        return (wurzel_status == 'GILT' and o != projekt and o.parent == projekt
-                and status_lesen(o)[0] == 'GILT')
+def kennzeichnung_pruefen(rel: Path, stand: Stand) -> tuple[str, list[str]]:
+    """Gibt die Ueberschrift fuer die Ausgabe und die Maengel dieses Ordners zurueck."""
+    status, grund, messung = stand
+    maengel = []
+    if status is None:
+        maengel.append(f'{rel} hat keine {MARKER}, es ist nicht erkennbar ob der Stand gilt')
+        kopf = 'OHNE KENNZEICHNUNG'
+    elif status == 'UNLESBAR':
+        maengel.append(f'{rel}/{MARKER} hat keine STATUS-Zeile')
+        kopf = 'KENNZEICHNUNG UNLESBAR'
+    elif status not in STATUS_WERTE:
+        maengel.append(f'{rel}/{MARKER} hat den unbekannten Status {status}, '
+                       f'erlaubt sind {", ".join(STATUS_WERTE)}')
+        kopf = f'UNBEKANNT {status}'
+    else:
+        kopf = status
+    if status in STATUS_WERTE and not grund:
+        maengel.append(f'{rel}/{MARKER} hat keine GRUND-Zeile')
+    if status == 'GILT' and rel.parts[:1] == ('_deploy',):
+        maengel.append(f'{rel} liegt unter _deploy und ist als GILT gekennzeichnet. '
+                       f'Gebaute Pakete sind ARCHIV oder VORSCHAU, GILT ist der Bau-Stand.')
+    if status == 'GILT' and messung.gesperrt:
+        maengel.append(f'{rel} ist als GILT gekennzeichnet, traegt aber Google-Sperren. '
+                       f'Auf einer Kundendomain waere die Seite unsichtbar.')
+    if status == 'VORSCHAU' and not messung.gesperrt:
+        maengel.append(f'{rel} ist als VORSCHAU gekennzeichnet, hat aber keine Google-Sperre. '
+                       f'Eine offene Staging-Fassung tritt gegen die echte Domain an.')
+    return kopf, maengel
 
-    for o in ordner:
-        status, grund = status_lesen(o)
-        if o == projekt:
-            # Was einzeln gemessen wird oder eine eigene Kennzeichnung traegt,
-            # zaehlt nicht zum Hauptordner. _deploy nie.
-            ausser = [projekt / '_deploy'] + [x for x in ordner if x != projekt]
-            ausser += [u for u in projekt.iterdir() if u.is_dir()
-                       and ((u / MARKER).exists() or u.name in QUELLORDNER)]
-            ausser = [a for a in ausser if not teil_der_wurzel(a)]
-            mess = messen(o, ausser)
-        else:
-            mess = messen(o)
-        befunde[o] = (status, mess)
-        rel = o.relative_to(projekt)
-        name = '. (Projektordner selbst)' if o == projekt else str(rel)
-        if status is None:
-            maengel.append(f'{rel} hat keine {MARKER}, es ist nicht erkennbar ob der Stand gilt')
-            kopf = 'OHNE KENNZEICHNUNG'
-        elif status == 'UNLESBAR':
-            maengel.append(f'{rel}/{MARKER} hat keine STATUS-Zeile')
-            kopf = 'KENNZEICHNUNG UNLESBAR'
-        elif status not in STATUS_WERTE:
-            maengel.append(f'{rel}/{MARKER} hat den unbekannten Status {status}, '
-                           f'erlaubt sind {", ".join(STATUS_WERTE)}')
-            kopf = f'UNBEKANNT {status}'
-        else:
-            kopf = status
-        if status in STATUS_WERTE and not grund:
-            maengel.append(f'{rel}/{MARKER} hat keine GRUND-Zeile')
-        if status == 'GILT' and rel.parts[:1] == ('_deploy',):
-            maengel.append(f'{rel} liegt unter _deploy und ist als GILT gekennzeichnet. '
-                           f'Gebaute Pakete sind ARCHIV oder VORSCHAU, GILT ist der Bau-Stand.')
-        from datetime import datetime
-        stand = datetime.fromtimestamp(mess['neueste']).strftime('%d.%m.%Y %H:%M') if mess['neueste'] else 'leer'
-        print(f'  [{kopf}] {name}')
-        print(f'      {len(mess["seiten"])} Seiten, zuletzt bewegt {stand}')
-        if grund:
-            print(f'      Grund: {grund}')
-        if mess['formular']:
-            print(f'      Serverskripte: {", ".join(mess["formular"][:4])}')
-        if mess['gesperrt']:
-            print(f'      GANZE SEITE gesperrt durch: {"; ".join(sorted(set(mess["gesperrt"]))[:4])}')
-        if mess['einzeln']:
-            print(f'      einzelne Seiten auf noindex (normal): {", ".join(sorted(mess["einzeln"])[:5])}')
-        print()
 
-        if status == 'GILT' and mess['gesperrt']:
-            maengel.append(f'{rel} ist als GILT gekennzeichnet, traegt aber Google-Sperren. '
-                           f'Auf einer Kundendomain waere die Seite unsichtbar.')
-        if status == 'VORSCHAU' and not mess['gesperrt']:
-            maengel.append(f'{rel} ist als VORSCHAU gekennzeichnet, hat aber keine Google-Sperre. '
-                           f'Eine offene Staging-Fassung tritt gegen die echte Domain an.')
+def ordner_ausgeben(name: str, kopf: str, stand: Stand) -> None:
+    m = stand.messung
+    bewegt = datetime.fromtimestamp(m.neueste).strftime('%d.%m.%Y %H:%M') if m.neueste else 'leer'
+    print(f'  [{kopf}] {name}')
+    print(f'      {len(m.seiten)} Seiten, zuletzt bewegt {bewegt}')
+    if stand.grund:
+        print(f'      Grund: {stand.grund}')
+    if m.formular:
+        print(f'      Serverskripte: {", ".join(m.formular[:4])}')
+    if m.gesperrt:
+        print(f'      GANZE SEITE gesperrt durch: {"; ".join(sorted(set(m.gesperrt))[:4])}')
+    if m.einzeln:
+        print(f'      einzelne Seiten auf noindex (normal): {", ".join(sorted(m.einzeln)[:5])}')
+    print()
 
-    gilt = [o for o, (s, _) in befunde.items() if s == 'GILT' and not teil_der_wurzel(o)]
+
+def widersprueche(projekt: Path, staende: dict[Path, Stand], gilt: list[Path],
+                  wurzel_status: str | None) -> list[str]:
+    """Maengel, die erst im Vergleich mehrerer Ordner sichtbar werden."""
+    maengel = []
     if wurzel_status in STATUS_WERTE and wurzel_status != 'GILT':
-        for o, (s, _) in befunde.items():
-            if s == 'GILT' and o.parent == projekt:
+        for o, stand in staende.items():
+            if stand.status == 'GILT' and o.parent == projekt:
                 maengel.append(f'{o.relative_to(projekt)} ist als GILT gekennzeichnet, der Projektordner '
                                f'selbst aber als {wurzel_status}. Das widerspricht sich.')
     if len(gilt) > 1:
@@ -284,35 +288,80 @@ def main():
     # Ein Projekt, in dem nur noch eingefrorene Pakete und interne Ordner liegen,
     # braucht keinen GILT-Stand. Das trifft auf ausgelieferte und archivierte
     # Projekte zu und ist kein Mangel.
-    aktiv = [o for o, (s, _) in befunde.items() if s not in ('ARCHIV', 'INTERN')]
+    aktiv = [o for o, stand in staende.items() if stand.status not in ('ARCHIV', 'INTERN')]
     if not gilt and aktiv:
         maengel.append('Kein einziger Ordner ist als GILT gekennzeichnet. '
                        'Vor dem Packen muss feststehen, welcher Stand der richtige ist.')
+    return maengel
 
-    lebendig = [o for o, (s, _) in befunde.items() if s in ('GILT', 'VORSCHAU') and not teil_der_wurzel(o)]
-    for i, a in enumerate(lebendig):
-        for b in lebendig[i + 1:]:
-            nur_a = befunde[a][1]['seiten'] - befunde[b][1]['seiten']
-            nur_b = befunde[b][1]['seiten'] - befunde[a][1]['seiten']
-            if nur_a or nur_b:
-                ra, rb = a.relative_to(projekt), b.relative_to(projekt)
-                print(f'  Drift zwischen {ra} und {rb}:')
-                if nur_a:
-                    print(f'      nur in {ra}: {", ".join(sorted(nur_a))}')
-                if nur_b:
-                    print(f'      nur in {rb}: {", ".join(sorted(nur_b))}')
-                print()
+
+def drift_ausgeben(projekt: Path, seiten: dict[Path, set[str]]) -> None:
+    """Zeigt je Ordnerpaar, welche Seiten nur auf einer Seite liegen."""
+    for a, b in itertools.combinations(seiten, 2):
+        nur_a, nur_b = seiten[a] - seiten[b], seiten[b] - seiten[a]
+        if not nur_a and not nur_b:
+            continue
+        ra, rb = a.relative_to(projekt), b.relative_to(projekt)
+        print(f'  Drift zwischen {ra} und {rb}:')
+        if nur_a:
+            print(f'      nur in {ra}: {", ".join(sorted(nur_a))}')
+        if nur_b:
+            print(f'      nur in {rb}: {", ".join(sorted(nur_b))}')
+        print()
+
+
+def pruefen(projekt: Path) -> int:
+    """Prueft alle Ausgabe-Ordner, druckt den Befund und gibt den Exit-Code zurueck."""
+    ordner = ausgabe_ordner(projekt)
+    if not ordner:
+        print(f'Keine Ausgabe-Ordner in {projekt.name} gefunden.')
+        return 0
+
+    print(f'Stand-Check: {projekt.name}\n')
+    wurzel_status = status_lesen(projekt)[0] if projekt in ordner else None
+    staende: dict[Path, Stand] = {}
+    maengel: list[str] = []
+    for o in ordner:
+        messung = projektordner_messen(projekt, ordner, wurzel_status) if o == projekt else messen(o)
+        staende[o] = Stand(*status_lesen(o), messung)
+        rel = o.relative_to(projekt)
+        kopf, eigene = kennzeichnung_pruefen(rel, staende[o])
+        maengel += eigene
+        ordner_ausgeben('. (Projektordner selbst)' if o == projekt else str(rel), kopf, staende[o])
+
+    eigenstaendig = {o: stand for o, stand in staende.items() if not teil_der_wurzel(o, projekt, wurzel_status)}
+    gilt = [o for o, stand in eigenstaendig.items() if stand.status == 'GILT']
+    maengel += widersprueche(projekt, staende, gilt, wurzel_status)
+    drift_ausgeben(projekt, {o: stand.messung.seiten for o, stand in eigenstaendig.items()
+                             if stand.status in ('GILT', 'VORSCHAU')})
 
     if maengel:
         print('BEFUND: nicht sauber')
         for m in maengel:
             print(f'  ! {m}')
-        sys.exit(1)
+        return 1
     if gilt:
         print('BEFUND: sauber. Genau ein Stand gilt, die Kennzeichnungen passen zum Inhalt.')
     else:
         print('BEFUND: sauber. Kein Stand gilt, hier liegen nur eingefrorene und interne Ordner. '
               'Aus diesem Projekt wird nichts gepackt.')
+    return 0
+
+
+def main() -> None:
+    if len(sys.argv) < 2:
+        sys.exit(__doc__)
+    projekt = Path(sys.argv[1]).expanduser().resolve()
+    if not projekt.is_dir():
+        sys.exit(f'{projekt} ist kein Ordner')
+    if '--setzen' in sys.argv:
+        i = sys.argv.index('--setzen')
+        try:
+            setzen(projekt, sys.argv[i + 1], sys.argv[i + 2], sys.argv[i + 3])
+        except IndexError:
+            sys.exit('--setzen braucht: <ordner> <STATUS> "<begruendung>"')
+        return
+    sys.exit(pruefen(projekt))
 
 
 if __name__ == '__main__':
